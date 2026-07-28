@@ -71,7 +71,7 @@ export default function StrategiesPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Your strategies</h1>
           <p className="text-sm text-muted-foreground">
-            Create and refine your trading rules by clicking — no code.
+            Build your rules by clicking, then backtest them on real past data.
           </p>
         </div>
         <Button asChild>
@@ -94,7 +94,8 @@ export default function StrategiesPage() {
           <CardHeader>
             <CardTitle>Build your first strategy</CardTitle>
             <CardDescription>
-              Pick your buy and sell rules by clicking — no code needed.
+              Pick your buy and sell rules by clicking — no code needed. You can
+              backtest it on two years of real NSE data right after.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -117,6 +118,9 @@ export default function StrategiesPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="flex gap-2">
+              <Button asChild size="sm">
+                <Link href={`/strategies/${strategy.id}/backtest`}>Backtest</Link>
+              </Button>
               <Button asChild size="sm" variant="outline">
                 <Link href={`/strategies/${strategy.id}/edit`}>Edit</Link>
               </Button>
