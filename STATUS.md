@@ -3,6 +3,7 @@
 **Engineering phase:** Phase 1 closed (WP-005) · **Phase 2 code-complete (WP-021)** · Phase 3 open (WP-009) · Phase 5/6 slices open (WP-012/013) · Phase 7 safety-net slice (WP-014)
 **Last work package:** WP-019/020/021 — official-record corporate actions, fail-closed quality gate, bhavcopy-backed PriceProvider (2026-07-22, ADR-045)
 **Business phase (EXECUTION_PLAN.md vocabulary):** Prospective Validation — paper trading, 0/13 weekly rebalances logged
+**Product track (AlgoTrader, design doc F):** AT-000 done — ADR-046..051 filed, `algotrader/` boundary-gated skeleton (FastAPI health slice + Next.js web), CI extended, compose dev env (2026-07-28). Demo scope AT-000..007; AT-008..010 excluded.
 
 ## What's done
 

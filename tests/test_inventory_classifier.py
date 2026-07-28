@@ -25,6 +25,13 @@ def test_stubs_remain_scaffold() -> None:
     assert classify("research/.gitkeep") == "scaffold"
 
 
+def test_algotrader_tree_follows_per_file_rule() -> None:
+    # AT-000 (ADR-046): product code is platform, stubs are scaffold.
+    assert classify("algotrader/backend/app/main.py") == "platform"
+    assert classify("algotrader/web/package.json") == "platform"
+    assert classify("algotrader/backend/domain/__init__.py") == "scaffold"
+
+
 def test_non_scaffold_paths_unaffected() -> None:
     assert classify("paper_trader.py") == "strategies"
     assert classify("tests/conftest.py") == "tests"

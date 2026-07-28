@@ -38,12 +38,17 @@ dev = [
 # (`pip install -e ".[dev]"`). Only quantos_core is the installable package;
 # everything else is repo scaffolding, scripts, or data.
 [tool.setuptools.packages.find]
-include = ["quantos_core*"]
+# algotrader* added at AT-000 (ADR-046): the product package is a sibling
+# consumer of quantos_core; algotrader/web (Node) has no __init__.py and
+# is therefore not discovered.
+include = ["quantos_core*", "algotrader*"]
 
 # ── ruff (lint + format) ─────────────────────────────────────────────────
 [tool.ruff]
 line-length = 120
 target-version = "py311"
+# Node tree — not Python source (AT-000).
+extend-exclude = ["algotrader/web"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]
@@ -97,6 +102,11 @@ check_untyped_defs = true
 module = "quantos_core.*"
 strict = true
 
+# algotrader is typed from day one at the same bar (ADR-046, AT-000).
+[[tool.mypy.overrides]]
+module = "algotrader.*"
+strict = true
+
 # ── pytest ────────────────────────────────────────────────────────────────
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -108,7 +118,7 @@ addopts = "-m 'not network' --strict-markers"
 # ── coverage.py ───────────────────────────────────────────────────────────
 [tool.coverage.run]
 source = ["."]
-omit = ["venv/*", "tests/*", "tools/*", ".git/*"]
+omit = ["venv/*", "tests/*", "tools/*", ".git/*", "algotrader/web/*"]
 
 [tool.coverage.report]
 # No enforced minimum yet: characterization tests exercise the real

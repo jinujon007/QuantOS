@@ -43,6 +43,8 @@ FORBIDDEN_TOP_LEVEL = frozenset(
         "tools",
         "research",
         "tests",
+        # ADR-046: the product may never be imported by the engine
+        "algotrader",
         # the six frozen root scripts (ADR-003)
         "momentum_backtest",
         "paper_trader",

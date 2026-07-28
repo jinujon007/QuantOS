@@ -52,6 +52,10 @@ SCAFFOLD_DIR_PREFIXES = (
     "experiments/",
     "strategies_registry/",
     "infra/",
+    # AT-000 (ADR-046): the product tree follows the same per-file rule —
+    # __init__.py/.gitkeep are scaffold, everything else (incl. the web
+    # app's files) is platform code.
+    "algotrader/",
 )
 
 

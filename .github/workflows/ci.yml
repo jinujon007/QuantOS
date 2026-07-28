@@ -37,6 +37,11 @@ jobs:
         # one above -- that one stays informational by design.
         run: mypy --strict -p quantos_core
 
+      - name: mypy --strict (algotrader)
+        # Blocking (ADR-046/AT-000): the product package is typed from
+        # day one at the same bar as quantos_core.
+        run: mypy --strict -p algotrader
+
       - name: pytest (offline subset) with coverage
         run: |
           coverage run -m pytest -m "not network"
@@ -49,6 +54,31 @@ jobs:
         run: |
           python tools/generate_inventory.py
           git diff --exit-code INVENTORY.md
+
+  web:
+    # AlgoTrader web app (AT-000, ADR-046). Blocking: the demo standard
+    # requires the frontend to build and lint clean on every push.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: algotrader/web/package-lock.json
+
+      - name: npm ci
+        working-directory: algotrader/web
+        run: npm ci
+
+      - name: lint
+        working-directory: algotrader/web
+        run: npm run lint
+
+      - name: build
+        working-directory: algotrader/web
+        run: npm run build
 
   network-selftest:
     runs-on: ubuntu-latest
