@@ -73,3 +73,63 @@ def test_missing_sub_rejected() -> None:
 def test_garbage_token_rejected() -> None:
     with pytest.raises(AuthError):
         verify_token("not-a-jwt", secret=SECRET, issuer=ISSUER)
+
+
+def _es256_setup():  # type: ignore[no-untyped-def]
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    public_pem = private_key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+
+    class StubJwks:
+        def get_signing_key_from_jwt(self, token: str):  # type: ignore[no-untyped-def]
+            return pyjwt.PyJWK.from_json(
+                pyjwt.algorithms.ECAlgorithm.to_jwk(serialization.load_pem_public_key(public_pem))
+            )
+
+    return private_key, StubJwks()
+
+
+def test_es256_token_verifies_via_jwks() -> None:
+    private_key, jwks = _es256_setup()
+    token = pyjwt.encode(
+        {
+            "sub": "22222222-2222-2222-2222-222222222222",
+            "aud": "authenticated",
+            "iss": ISSUER,
+            "exp": datetime.now(UTC) + timedelta(hours=1),
+        },
+        private_key,
+        algorithm="ES256",
+    )
+    claims = verify_token(token, secret=SECRET, issuer=ISSUER, jwks_client=jwks)
+    assert claims.tenant_id == "22222222-2222-2222-2222-222222222222"
+
+
+def test_es256_without_jwks_client_rejected() -> None:
+    private_key, _ = _es256_setup()
+    token = pyjwt.encode(
+        {
+            "sub": "x",
+            "aud": "authenticated",
+            "iss": ISSUER,
+            "exp": datetime.now(UTC) + timedelta(hours=1),
+        },
+        private_key,
+        algorithm="ES256",
+    )
+    with pytest.raises(AuthError):
+        verify_token(token, secret=SECRET, issuer=ISSUER)  # no JWKS resolver
+
+
+def test_unsupported_algorithm_rejected() -> None:
+    token = pyjwt.encode(
+        {"sub": "x", "aud": "authenticated", "iss": ISSUER, "exp": datetime.now(UTC) + timedelta(hours=1)},
+        SECRET,
+        algorithm="HS512",
+    )
+    with pytest.raises(AuthError):
+        verify_token(token, secret=SECRET, issuer=ISSUER)

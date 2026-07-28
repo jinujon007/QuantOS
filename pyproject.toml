@@ -22,7 +22,8 @@ dependencies = [
     "uvicorn==0.49.0",
     "yfinance==1.4.1",
     # AlgoTrader product (ADR-051, adopted at AT-001):
-    "pyjwt==2.10.1",           # Supabase JWT verify, HS256 (cryptography deferred until JWKS/RS256)
+    "pyjwt==2.10.1",           # Supabase JWT verify
+    "cryptography==46.0.4",    # ES256/JWKS verify — Supabase signs user tokens asymmetrically (ADR-051 trigger fired)
     "psycopg[binary]==3.2.13", # Postgres driver, sync
 ]
 

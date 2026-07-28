@@ -5,8 +5,10 @@ request bodies and query params are never consulted for it.
 """
 
 from collections.abc import Iterator
+from functools import lru_cache
 from typing import Annotated, Any
 
+import jwt as pyjwt
 import psycopg
 from fastapi import Depends, HTTPException, Request
 
@@ -18,6 +20,12 @@ from algotrader.backend.app.config import AppSettings
 def app_settings(request: Request) -> AppSettings:
     settings: AppSettings = request.app.state.settings
     return settings
+
+
+@lru_cache(maxsize=4)
+def _jwks_client(supabase_url: str) -> pyjwt.PyJWKClient:
+    # PyJWKClient caches fetched keys; one client per project URL.
+    return pyjwt.PyJWKClient(f"{supabase_url}/auth/v1/.well-known/jwks.json")
 
 
 def current_claims(
@@ -36,6 +44,7 @@ def current_claims(
             token,
             secret=settings.supabase_jwt_secret,
             issuer=f"{settings.supabase_url}/auth/v1",
+            jwks_client=_jwks_client(settings.supabase_url),
         )
     except AuthError as exc:
         raise HTTPException(status_code=401, detail="invalid token") from exc

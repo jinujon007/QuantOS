@@ -1,7 +1,7 @@
 # Fully-resolved dependency closure for pyproject.toml's [project.dependencies]
-# + [project.optional-dependencies.dev]. Updated 2026-07-28 (AT-001): frozen
-# from the verified running venv after adding pyjwt==2.10.1 + psycopg[binary]==
-# 3.2.13 (ADR-051) — previous transitive pins carried forward unchanged; a
+# + [project.optional-dependencies.dev]. Updated 2026-07-28 (AT-001 follow-up):
+# frozen after adding cryptography==46.0.4 (ES256/JWKS token verification;
+# ADR-051 trigger) - previous transitive pins carried forward unchanged.
 # from-scratch re-resolve stays rejected because it would float transitive
 # versions the gates were never run against.
 #
@@ -21,6 +21,7 @@ charset-normalizer==3.4.9
 click==8.4.2
 colorama==0.4.6
 coverage==7.15.1
+cryptography==46.0.4
 curl_cffi==0.15.0
 exchange_calendars==4.13.2
 fastapi==0.136.3

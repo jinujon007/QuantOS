@@ -55,8 +55,10 @@ export default function LoginPage() {
     e.preventDefault();
     setError(null);
     setPending(true);
-    const digits = phone.replace(/[\s-]/g, "");
-    const normalized = digits.startsWith("+") ? digits : `+91${digits}`;
+    // Digits only, 91-prefixed: Supabase matches test numbers literally,
+    // and a leading "+" breaks that match while adding nothing for real sends.
+    const digits = phone.replace(/\D/g, "");
+    const normalized = digits.length === 10 ? `91${digits}` : digits;
     const { error: err } = await supabase!.auth.signInWithOtp({ phone: normalized });
     setPending(false);
     if (err) {
