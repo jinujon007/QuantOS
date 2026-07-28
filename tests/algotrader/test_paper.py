@@ -180,3 +180,20 @@ def test_latest_archived_session_parses_names(tmp_path) -> None:  # type: ignore
     (tmp_path / "unrelated.txt").touch()
     assert latest_archived_session(tmp_path) == date(2026, 7, 21)
     assert latest_archived_session(tmp_path / "missing") is None
+
+
+def test_dashboard_aggregates_and_scopes(client: TestClient) -> None:
+    tenant_a, tenant_b = str(uuid.uuid4()), str(uuid.uuid4())
+    _deploy(client, tenant_a)
+    _deploy(client, tenant_b)
+
+    assert DATABASE_URL is not None
+    with db.connect(DATABASE_URL) as conn:
+        run_due_cycles(conn, SESSION, rising_frame)
+
+    dash = client.get("/api/dashboard", headers=bearer(tenant_a)).json()
+    assert dash["totals"]["active_count"] == 1  # B's deployment invisible
+    assert dash["totals"]["active_capital"] == pytest.approx(100000.0)
+    assert len(dash["deployments"]) == 1
+    assert dash["events"], "cycle events appear in the merged feed"
+    assert all("deployment_name" in e for e in dash["events"])

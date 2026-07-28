@@ -10,6 +10,7 @@ from algotrader.backend.adapters import db
 from algotrader.backend.app.config import AppSettings, load_settings
 from algotrader.backend.app.deps import Claims, Db
 from algotrader.backend.app.routes_backtests import router as backtests_router
+from algotrader.backend.app.routes_dashboard import router as dashboard_router
 from algotrader.backend.app.routes_deployments import router as deployments_router
 from algotrader.backend.app.routes_strategies import router as strategies_router
 
@@ -62,4 +63,5 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     app.include_router(strategies_router)
     app.include_router(backtests_router)
     app.include_router(deployments_router)
+    app.include_router(dashboard_router)
     return app

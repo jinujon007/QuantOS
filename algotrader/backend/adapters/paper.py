@@ -224,3 +224,26 @@ def equity_series(conn: psycopg.Connection[Any], tenant_id: str, deployment_id: 
         (tenant_id, deployment_id),
     ).fetchall()
     return [(r[0]["date"], float(r[0]["value"])) for r in rows if "value" in r[0]]
+
+
+def recent_events_across_deployments(
+    conn: psycopg.Connection[Any], tenant_id: str, limit: int = 20
+) -> list[dict[str, Any]]:
+    """Merged activity feed for the dashboard — newest first, with the
+    deployment name joined in so the feed reads standalone."""
+    rows = conn.execute(
+        "SELECT e.at, e.kind, e.detail, e.deployment_id, d.name "
+        "FROM paper_events e JOIN deployments d ON d.id = e.deployment_id "
+        "WHERE e.user_id = %s ORDER BY e.at DESC, e.id DESC LIMIT %s",
+        (tenant_id, limit),
+    ).fetchall()
+    return [
+        {
+            "at": r[0].isoformat(),
+            "kind": r[1],
+            "detail": r[2],
+            "deployment_id": str(r[3]),
+            "deployment_name": r[4],
+        }
+        for r in rows
+    ]

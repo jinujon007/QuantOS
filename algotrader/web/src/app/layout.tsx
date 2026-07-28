@@ -37,6 +37,9 @@ export default function RootLayout({
               AlgoTrader
             </Link>
             <div className="flex gap-4 text-sm">
+              <Link href="/dashboard" className="text-muted-foreground hover:text-foreground">
+                Dashboard
+              </Link>
               <Link href="/strategies" className="text-muted-foreground hover:text-foreground">
                 Strategies
               </Link>

@@ -66,7 +66,7 @@ export default function LoginPage() {
       setError(err.message);
       return;
     }
-    router.push("/strategies");
+    router.push("/dashboard");
   }
 
   return (
