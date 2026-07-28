@@ -1,0 +1,74 @@
+"""Backtest job execution (AT-003). Pure orchestration — the price
+loader is injected so tests run on synthetic frames and production
+wires the bhavcopy pipeline (`production_price_loader`)."""
+
+import logging
+import traceback
+from collections.abc import Sequence
+from datetime import date
+from typing import Any, Callable, Protocol
+
+import pandas as pd
+import psycopg
+
+from algotrader.backend.adapters import backtests
+from algotrader.backend.domain.backtest import run_backtest
+from algotrader.backend.domain.dsl import StrategyDoc
+from quantos_core.portfolio.costs import ZerodhaDeliveryCostModel
+
+log = logging.getLogger("algotrader.worker")
+
+PriceLoader = Callable[[StrategyDoc, date, date], pd.DataFrame]
+
+
+class _UniverseStore(Protocol):
+    def get_universe(self, as_of: date) -> Sequence[str]: ...
+
+
+def production_price_loader(universe_store: _UniverseStore, provider: Any) -> PriceLoader:
+    """Universe = PIT store's latest NIFTY500 snapshot (survivorship
+    disclosure shipped with results, F §3.5). NIFTY50/100 need index
+    membership data that does not exist yet — fail closed, never guess."""
+
+    def load(doc: StrategyDoc, start: date, end: date) -> pd.DataFrame:
+        if doc.universe.index != "NIFTY500":
+            raise ValueError(
+                f"universe {doc.universe.index} needs index membership data "
+                "not yet archived; NIFTY500 is the supported universe"
+            )
+        tickers = list(universe_store.get_universe(end))
+        frame: pd.DataFrame = provider.get_prices(tickers, start, end)
+        return frame
+
+    return load
+
+
+def execute_one(conn: psycopg.Connection[Any], price_loader: PriceLoader) -> bool:
+    """Claim and run one queued backtest. Returns False when queue empty."""
+    claimed = backtests.claim_next(conn)
+    if claimed is None:
+        return False
+    backtest_id, _user_id = claimed
+    row = backtests.load_claimed(conn, backtest_id)
+    assert row is not None  # claimed a moment ago
+    try:
+        doc = StrategyDoc.model_validate(row.doc)
+        closes = price_loader(doc, row.start_date, row.end_date)
+        result = run_backtest(
+            doc,
+            closes,
+            initial_capital=row.initial_capital,
+            costs=ZerodhaDeliveryCostModel(),
+        )
+        backtests.complete(
+            conn,
+            backtest_id,
+            metrics=result.metrics,
+            equity=[list(point) for point in result.equity_curve],
+            trades=[trade.__dict__ for trade in result.trades],
+        )
+        log.info("backtest %s done: %s", backtest_id, result.metrics)
+    except Exception as exc:  # noqa: BLE001 — job boundary: record + alert, never crash the worker
+        log.error("backtest %s failed: %s", backtest_id, exc)
+        backtests.fail(conn, backtest_id, f"{type(exc).__name__}: {exc}\n{traceback.format_exc()[-1500:]}")
+    return True
