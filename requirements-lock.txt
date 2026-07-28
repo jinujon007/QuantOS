@@ -1,11 +1,12 @@
 # Fully-resolved dependency closure for pyproject.toml's [project.dependencies]
-# + [project.optional-dependencies.dev]. Updated 2026-07-21 (WP-018): frozen
-# from the verified running venv (itself rebuilt from the previous lockfile
-# that same day, TD-015) after adding exchange-calendars==4.13.2 (ADR-044) —
-# previous transitive pins carried forward unchanged; a from-scratch
-# re-resolve was rejected because it floated transitive versions the gates
-# were never run against. To add a dependency: pin it in pyproject.toml,
-# install it into the lockfile-built venv, re-run every gate, then
+# + [project.optional-dependencies.dev]. Updated 2026-07-28 (AT-001): frozen
+# from the verified running venv after adding pyjwt==2.10.1 + psycopg[binary]==
+# 3.2.13 (ADR-051) — previous transitive pins carried forward unchanged; a
+# from-scratch re-resolve stays rejected because it would float transitive
+# versions the gates were never run against.
+#
+# To add a dependency: pin it in pyproject.toml, install it into the
+# lockfile-built venv, re-run every gate, then
 # `pip freeze --exclude-editable` over that venv into this file.
 #
 # Install: pip install -r requirements-lock.txt  (then `pip install --no-deps -e .`)
@@ -43,10 +44,13 @@ peewee==4.2.1
 platformdirs==4.10.0
 pluggy==1.6.0
 protobuf==7.35.1
+psycopg==3.2.13
+psycopg-binary==3.2.13
 pycparser==3.0
 pydantic==2.13.4
 pydantic_core==2.46.4
 Pygments==2.20.0
+PyJWT==2.10.1
 pyluach==2.3.0
 pytest==9.1.1
 python-dateutil==2.9.0.post0

@@ -21,6 +21,9 @@ dependencies = [
     "scipy==1.17.1",
     "uvicorn==0.49.0",
     "yfinance==1.4.1",
+    # AlgoTrader product (ADR-051, adopted at AT-001):
+    "pyjwt==2.10.1",           # Supabase JWT verify, HS256 (cryptography deferred until JWKS/RS256)
+    "psycopg[binary]==3.2.13", # Postgres driver, sync
 ]
 
 [project.optional-dependencies]
@@ -111,6 +114,7 @@ strict = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
+    "pg: test needs a real Postgres (ALGOTRADER_TEST_DATABASE_URL); runs in CI service container",
     "network: test makes a real network call (excluded from the default offline run)",
 ]
 addopts = "-m 'not network' --strict-markers"

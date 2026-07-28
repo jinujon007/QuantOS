@@ -3,7 +3,7 @@
 **Engineering phase:** Phase 1 closed (WP-005) · **Phase 2 code-complete (WP-021)** · Phase 3 open (WP-009) · Phase 5/6 slices open (WP-012/013) · Phase 7 safety-net slice (WP-014)
 **Last work package:** WP-019/020/021 — official-record corporate actions, fail-closed quality gate, bhavcopy-backed PriceProvider (2026-07-22, ADR-045)
 **Business phase (EXECUTION_PLAN.md vocabulary):** Prospective Validation — paper trading, 0/13 weekly rebalances logged
-**Product track (AlgoTrader, design doc F):** AT-000 done — ADR-046..051 filed, `algotrader/` boundary-gated skeleton (FastAPI health slice + Next.js web), CI extended, compose dev env (2026-07-28). Demo scope AT-000..007; AT-008..010 excluded.
+**Product track (AlgoTrader, design doc F):** AT-001 done — Supabase-OTP auth: JWT-verified tenant-scoped API (`/api/me`), Postgres profiles + append-only audit log (idempotent SQL migrations, pg-marked tests + CI service container), login/account pages with full state handling (2026-07-28). AT-000 done same day (ADR-046..051, boundary-gated skeleton, CI, compose). Demo scope AT-000..007; AT-008..010 excluded. **Operator action open:** create the Supabase project (Mumbai) + set NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY / ALGOTRADER_SUPABASE_URL / ALGOTRADER_SUPABASE_JWT_SECRET — live SMS login is untestable until then (everything else verified with locally-signed tokens). TOTP step-up moved to AT-007 (first real protected action = kill-switch release; recorded in the AT-001 plan).
 
 ## What's done
 
