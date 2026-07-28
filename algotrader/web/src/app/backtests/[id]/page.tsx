@@ -3,7 +3,9 @@
 import { use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   ChartContainer,
@@ -57,6 +59,33 @@ export default function BacktestResultPage({ params }: { params: Promise<{ id: s
   const router = useRouter();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [deploying, setDeploying] = useState(false);
+
+  async function paperTrade() {
+    if (!detail?.strategy_id) return;
+    setDeploying(true);
+    try {
+      const response = await authedFetch("/backend/api/deployments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          strategy_id: detail.strategy_id,
+          capital: detail.initial_capital,
+        }),
+      });
+      if (!response || !response.ok) {
+        toast.error("Could not start paper trading. Please try again.");
+        return;
+      }
+      const created = await response.json();
+      toast.success("Paper trading started — first update after the next market close.");
+      router.push(`/deployments/${created.id}`);
+    } catch {
+      toast.error("Could not reach AlgoTrader. Check your connection and try again.");
+    } finally {
+      setDeploying(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -187,13 +216,20 @@ export default function BacktestResultPage({ params }: { params: Promise<{ id: s
 
   return (
     <main className="mx-auto grid w-full max-w-4xl gap-8 px-6 py-10">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          {detail.strategy_name ?? "Backtest"} — results
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          {detail.start_date} → {detail.end_date}, starting with ₹{inr(detail.initial_capital)}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {detail.strategy_name ?? "Backtest"} — results
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {detail.start_date} → {detail.end_date}, starting with ₹{inr(detail.initial_capital)}
+          </p>
+        </div>
+        {detail.strategy_id && (
+          <Button onClick={() => void paperTrade()} disabled={deploying}>
+            {deploying ? "Starting…" : "Paper trade this strategy"}
+          </Button>
+        )}
       </div>
 
       <section aria-label="Key metrics" className="grid grid-cols-2 gap-3 sm:grid-cols-4">

@@ -2,13 +2,11 @@
 
 A NEW engine, not a fork: composes quantos_core parts — ADR-037
 accounting pure transitions, the single CostModel port — with the
-AT-002 DSL evaluator. The frozen momentum_backtest.py stays untouched
-(ADR-021). One new pure transition lives here: the target-profit exit
-(no composed part implements ``target_pct``).
+AT-002 DSL evaluator, via the shared per-session step in session.py
+(also used by the AT-006 paper dsl_cycle). The frozen
+momentum_backtest.py stays untouched (ADR-021).
 
-Per-session order of operations (mirrors the paper cycle's load-bearing
-ordering): fill T+1 queue → stop-losses → target exits → scheduled DSL
-evaluation → mark equity. Same DSL + same frame ⇒ byte-identical output.
+Same DSL + same frame ⇒ byte-identical output.
 """
 
 from dataclasses import dataclass
@@ -16,18 +14,10 @@ from dataclasses import dataclass
 import pandas as pd
 
 from algotrader.backend.domain.dsl import StrategyDoc
-from algotrader.backend.domain.dsl_eval import DslContext, evaluate
-from quantos_core.portfolio.accounting import (
-    fill_pending,
-    queue_cash_exit,
-    queue_rebalance,
-    queue_stop_losses,
-    total_value,
-)
+from algotrader.backend.domain.schedule import evaluation_dates
+from algotrader.backend.domain.session import apply_session
 from quantos_core.portfolio.costs import CostModel
-from quantos_core.portfolio.state import PendingOrder, PortfolioState
-
-_WEEKDAY_CODES = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+from quantos_core.portfolio.state import PortfolioState
 
 
 @dataclass(frozen=True)
@@ -45,48 +35,6 @@ class BacktestResult:
     equity_curve: tuple[tuple[str, float], ...]  # (ISO date, total value)
     trades: tuple[Trade, ...]
     metrics: dict[str, float]
-
-
-def queue_target_exits(
-    state: PortfolioState, prices: dict[str, float], target_pct: float, today: str
-) -> PortfolioState:
-    """Queue an exit for every position at or above its profit target.
-
-    Algotrader-owned pure transition (ADR-048): mirrors quantos_core's
-    stop-loss queueing invariants — sorted for determinism, never
-    double-queues, missing price queues nothing.
-    """
-    queued = state.queued_tickers()
-    pending = list(state.pending)
-    for ticker in sorted(state.positions):
-        if ticker in queued:
-            continue
-        price = prices.get(ticker)
-        position = state.positions[ticker]
-        if price is not None and price >= position.entry_price * (1 + target_pct):
-            pending.append(
-                PendingOrder(
-                    side="SELL",
-                    ticker=ticker,
-                    shares=position.shares,
-                    reason="target",
-                    queued_on=today,
-                )
-            )
-    return state.model_copy(update={"pending": pending})
-
-
-def _evaluation_dates(index: pd.DatetimeIndex, doc: StrategyDoc) -> set[pd.Timestamp]:
-    """G-dsl-semantics §4: daily = every listed trading day; weekly = the
-    last listed day of each ISO week that is a trading day."""
-    listed = {ts for ts in index if _WEEKDAY_CODES[ts.weekday()] in doc.schedule.days}
-    if doc.schedule.frequency == "daily":
-        return listed
-    by_week: dict[tuple[int, int], pd.Timestamp] = {}
-    for ts in sorted(listed):
-        iso = ts.isocalendar()
-        by_week[(iso.year, iso.week)] = ts  # last listed day wins
-    return set(by_week.values())
 
 
 def _metrics(equity: list[tuple[str, float]], trades: list[Trade], costs: CostModel) -> dict[str, float]:
@@ -151,16 +99,13 @@ def run_backtest(
         last_updated="",
         last_rebalance_date="",
     )
-    evaluation_dates = _evaluation_dates(closes.index, doc)
+    eval_days = evaluation_dates(closes.index, doc)
     equity: list[tuple[str, float]] = []
     trades: list[Trade] = []
 
     for ts in closes.index:
         today = ts.strftime("%Y-%m-%d")
-        row = closes.loc[ts].dropna()
-        prices = {str(t): float(p) for t, p in row.items() if p > 0}
-
-        outcome = fill_pending(state, prices, today, costs)
+        outcome = apply_session(state, doc, closes, ts, costs=costs, evaluation_day=ts in eval_days)
         state = outcome.state
         trades.extend(
             Trade(
@@ -173,26 +118,7 @@ def run_backtest(
             )
             for fill in outcome.fills
         )
-
-        state = queue_stop_losses(state, prices, doc.risk.stop_loss_pct, today).state
-        if doc.risk.target_pct is not None:
-            state = queue_target_exits(state, prices, doc.risk.target_pct, today)
-
-        if ts in evaluation_dates:
-            ctx = DslContext(
-                as_of=ts,
-                closes=closes.loc[:ts],
-                holdings={t: p.shares for t, p in state.positions.items()},
-                entry_prices={t: p.entry_price for t, p in state.positions.items()},
-            )
-            target = evaluate(doc, ctx, buy_cost_rate=costs.buy_rate)
-            if target.stance == "rebalance":
-                state = queue_rebalance(state, target, total_value(state, prices), today).state
-            elif target.stance == "cash":
-                state = queue_cash_exit(state, today).state
-            # 'hold': nothing to do.
-
-        equity.append((today, round(total_value(state, prices), 2)))
+        equity.append((today, round(outcome.value, 2)))
 
     return BacktestResult(
         equity_curve=tuple(equity),

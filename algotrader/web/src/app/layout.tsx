@@ -40,6 +40,9 @@ export default function RootLayout({
               <Link href="/strategies" className="text-muted-foreground hover:text-foreground">
                 Strategies
               </Link>
+              <Link href="/deployments" className="text-muted-foreground hover:text-foreground">
+                Paper trading
+              </Link>
               <Link href="/account" className="text-muted-foreground hover:text-foreground">
                 Account
               </Link>

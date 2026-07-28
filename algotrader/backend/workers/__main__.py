@@ -6,10 +6,15 @@ Part III): bhavcopy provider + PIT universe store + DB from env.
 
 import logging
 import time
+from datetime import date, timedelta
 from pathlib import Path
+
+import pandas as pd
 
 from algotrader.backend.adapters import db
 from algotrader.backend.app.config import load_settings
+from algotrader.backend.domain.dsl import StrategyDoc
+from algotrader.backend.workers.paper_cycle import latest_archived_session, run_due_cycles
 from algotrader.backend.workers.runner import execute_one, production_price_loader
 from quantos_core.data.bhavcopy_prices import BhavcopyPriceProvider
 from quantos_core.data.universe_store import SqliteUniverseStore
@@ -31,12 +36,21 @@ def main() -> None:
     )
     store = SqliteUniverseStore(REPO / "data" / "universe_pit.db")
     loader = production_price_loader(store, provider)
+
+    # Cycle frames need indicator warm-up history behind the session:
+    # max period 100 trading days ≈ 150 calendar days + margin.
+    def cycle_frame_loader(doc: StrategyDoc, session: date) -> pd.DataFrame:
+        return loader(doc, session - timedelta(days=220), session)
+
     log.info("algotrader worker up - polling backtest queue every %.0fs", POLL_SECONDS)
     while True:
         try:
             with db.connect(settings.database_url) as conn:
                 while execute_one(conn, loader):
-                    pass  # drain the queue before sleeping
+                    pass  # drain the backtest queue before paper cycles
+                session = latest_archived_session(REPO / "data" / "bhavcopy")
+                if session is not None:
+                    run_due_cycles(conn, session, cycle_frame_loader)
         except Exception as exc:  # noqa: BLE001 — connection-level: log + alert path, keep polling
             log.error("worker loop error: %s", exc)
         time.sleep(POLL_SECONDS)
