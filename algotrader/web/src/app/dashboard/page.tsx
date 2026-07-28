@@ -39,7 +39,7 @@ function eventLine(event: Dashboard["events"][number]): string {
     case "cycle":
       return `${event.deployment_name}: day closed at ₹${inr(Number(d.value))}`;
     case "halt":
-      return `${event.deployment_name}: halted (${d.reason})`;
+      return `${event.deployment_name}: ${d.reason === "stopped by user" ? "stopped by you" : "halted"}`;
     case "error":
       return `${event.deployment_name}: problem running the strategy`;
     default:
@@ -132,7 +132,7 @@ export default function DashboardPage() {
               <CardHeader className="p-4">
                 <p className="text-sm text-muted-foreground">Profit / loss</p>
                 <CardTitle className="text-xl tabular-nums">
-                  {totals.pnl >= 0 ? "+" : "−"}₹{inr(Math.abs(totals.pnl))}
+                  {totals.pnl >= 0 ? "+" : "-"}₹{inr(Math.abs(totals.pnl))}
                 </CardTitle>
               </CardHeader>
             </Card>
@@ -144,8 +144,8 @@ export default function DashboardPage() {
             </Card>
           </section>
 
-          <section aria-label="Strategies" className="grid gap-3">
-            <h2 className="text-lg font-medium">Your strategies</h2>
+          <section aria-label="Paper trading" className="grid gap-3">
+            <h2 className="text-lg font-medium">Paper trading</h2>
             {data.deployments.map((deployment) => {
               const pnl = deployment.current_value - deployment.capital;
               return (
@@ -164,7 +164,7 @@ export default function DashboardPage() {
                         <span className="tabular-nums text-sm">
                           ₹{inr(deployment.current_value)}{" "}
                           <span className="text-xs text-muted-foreground">
-                            ({pnl >= 0 ? "+" : "−"}₹{inr(Math.abs(pnl))})
+                            ({pnl >= 0 ? "+" : "-"}₹{inr(Math.abs(pnl))})
                           </span>
                         </span>
                         <Badge variant={deployment.status === "active" ? "default" : "secondary"}>

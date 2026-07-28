@@ -52,17 +52,26 @@ export default function StrategiesPage() {
   async function confirmDelete() {
     if (!pendingDelete) return;
     setDeleting(true);
-    const response = await authedFetch(`/backend/api/strategies/${pendingDelete.id}`, {
-      method: "DELETE",
-    });
-    setDeleting(false);
-    if (!response || !response.ok) {
-      toast.error("Could not delete the strategy.");
-      return;
+    try {
+      const response = await authedFetch(`/backend/api/strategies/${pendingDelete.id}`, {
+        method: "DELETE",
+      });
+      if (!response) {
+        router.replace("/login");
+        return;
+      }
+      if (!response.ok) {
+        toast.error("Could not delete the strategy.");
+        return;
+      }
+      setStrategies((list) => (list ?? []).filter((s) => s.id !== pendingDelete.id));
+      setPendingDelete(null);
+      toast.success("Strategy deleted.");
+    } catch {
+      toast.error("Could not reach AlgoTrader. Check your connection and try again.");
+    } finally {
+      setDeleting(false);
     }
-    setStrategies((list) => (list ?? []).filter((s) => s.id !== pendingDelete.id));
-    setPendingDelete(null);
-    toast.success("Strategy deleted.");
   }
 
   return (

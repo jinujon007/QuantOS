@@ -47,6 +47,7 @@ const REASON_LABEL: Record<string, string> = {
   target: "target hit",
   rebalance_exit: "sell rule",
   rebalance_entry: "buy rule",
+  bear_market_exit: "exit all",
 };
 
 function inr(value: number): string {
@@ -63,7 +64,7 @@ function eventLine(event: Detail["events"][number]): string {
     case "halt":
       return `Halted: ${d.reason}`;
     case "error":
-      return `Problem running your strategy — we're on it. (${String(d.message).slice(0, 80)})`;
+      return "Problem running your strategy — we're looking into it.";
     default:
       return event.kind;
   }
@@ -113,13 +114,19 @@ export default function DeploymentDetailPage({ params }: { params: Promise<{ id:
       const response = await authedFetch(`/backend/api/deployments/${id}/stop`, {
         method: "POST",
       });
-      if (!response || !response.ok) {
+      if (!response) {
+        router.replace("/login");
+        return;
+      }
+      if (!response.ok) {
         toast.error("Could not stop the strategy. Please try again.");
         return;
       }
       toast.success("Strategy stopped. No further orders will be placed.");
       setConfirmStop(false);
       setRefreshKey((k) => k + 1);
+    } catch {
+      toast.error("Could not reach AlgoTrader. Check your connection and try again.");
     } finally {
       setStopping(false);
     }
@@ -182,7 +189,7 @@ export default function DeploymentDetailPage({ params }: { params: Promise<{ id:
           <CardHeader className="p-4">
             <p className="text-sm text-muted-foreground">Profit / loss</p>
             <CardTitle className="text-xl tabular-nums">
-              {pnl >= 0 ? "+" : "−"}₹{inr(Math.abs(pnl))}
+              {pnl >= 0 ? "+" : "-"}₹{inr(Math.abs(pnl))}
             </CardTitle>
           </CardHeader>
         </Card>

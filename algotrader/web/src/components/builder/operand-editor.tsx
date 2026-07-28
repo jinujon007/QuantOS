@@ -101,12 +101,17 @@ export function OperandEditor({
                 className="w-18"
                 value={indicator.period}
                 onChange={(e) =>
-                  // Clamp to the server schema's 2-100 so a typed value
-                  // can never produce a save-time rejection.
+                  onChange({
+                    indicator: { ...indicator, period: Number(e.target.value) || 0 },
+                  })
+                }
+                onBlur={() =>
+                  // Clamp to the server schema's 2-100 on blur (not per
+                  // keystroke — that makes normal typing impossible).
                   onChange({
                     indicator: {
                       ...indicator,
-                      period: Math.min(100, Math.max(2, Number(e.target.value) || 2)),
+                      period: Math.min(100, Math.max(2, indicator.period || 2)),
                     },
                   })
                 }

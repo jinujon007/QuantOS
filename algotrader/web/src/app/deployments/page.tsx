@@ -104,7 +104,7 @@ export default function DeploymentsPage() {
                     <div>
                       <p className="tabular-nums font-medium">₹{inr(deployment.current_value)}</p>
                       <p className="text-xs tabular-nums text-muted-foreground">
-                        {pnl >= 0 ? "+" : "−"}₹{inr(Math.abs(pnl))}
+                        {pnl >= 0 ? "+" : "-"}₹{inr(Math.abs(pnl))}
                       </p>
                     </div>
                     <Badge variant={deployment.status === "active" ? "default" : "secondary"}>

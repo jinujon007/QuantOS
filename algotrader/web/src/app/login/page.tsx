@@ -10,6 +10,21 @@ import { getSupabase } from "@/lib/supabase";
 
 type Step = "phone" | "code";
 
+// Vendor auth errors, in the app's own voice.
+function friendlyAuthError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("expired") || lower.includes("invalid")) {
+    return "That code didn't match. Try again or request a new one.";
+  }
+  if (lower.includes("rate") || lower.includes("too many")) {
+    return "Too many attempts — wait a minute and try again.";
+  }
+  if (lower.includes("phone")) {
+    return "That doesn't look like a valid mobile number. Use the format +91 98765 43210.";
+  }
+  return "Sign in didn't work. Please try again.";
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const supabase = getSupabase();
@@ -45,7 +60,7 @@ export default function LoginPage() {
     const { error: err } = await supabase!.auth.signInWithOtp({ phone: normalized });
     setPending(false);
     if (err) {
-      setError(err.message);
+      setError(friendlyAuthError(err.message));
       return;
     }
     setPhone(normalized);
@@ -63,7 +78,7 @@ export default function LoginPage() {
     });
     setPending(false);
     if (err) {
-      setError(err.message);
+      setError(friendlyAuthError(err.message));
       return;
     }
     router.push("/dashboard");

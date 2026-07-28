@@ -73,7 +73,11 @@ export default function BacktestResultPage({ params }: { params: Promise<{ id: s
           capital: detail.initial_capital,
         }),
       });
-      if (!response || !response.ok) {
+      if (!response) {
+        router.replace("/login");
+        return;
+      }
+      if (!response.ok) {
         toast.error("Could not start paper trading. Please try again.");
         return;
       }

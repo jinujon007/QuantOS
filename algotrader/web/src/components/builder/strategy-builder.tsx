@@ -194,10 +194,11 @@ export function StrategyBuilder({
               max={50}
               step={0.5}
               value={Math.round(doc.risk.stop_loss_pct * 1000) / 10}
-              onChange={(e) =>
+              onChange={(e) => patchRisk({ stop_loss_pct: (Number(e.target.value) || 0) / 100 })}
+              onBlur={() =>
                 patchRisk({
                   stop_loss_pct:
-                    Math.min(50, Math.max(0.5, Number(e.target.value) || 0.5)) / 100,
+                    Math.min(50, Math.max(0.5, doc.risk.stop_loss_pct * 100 || 0.5)) / 100,
                 })
               }
             />
@@ -242,7 +243,18 @@ export function StrategyBuilder({
                 patchRisk({
                   position_sizing: {
                     method: "equal_weight",
-                    max_positions: Math.min(20, Math.max(1, Number(e.target.value) || 1)),
+                    max_positions: Number(e.target.value) || 0,
+                  },
+                })
+              }
+              onBlur={() =>
+                patchRisk({
+                  position_sizing: {
+                    method: "equal_weight",
+                    max_positions: Math.min(
+                      20,
+                      Math.max(1, doc.risk.position_sizing.max_positions || 1),
+                    ),
                   },
                 })
               }
@@ -256,10 +268,11 @@ export function StrategyBuilder({
               min={1}
               max={100}
               value={Math.round(doc.risk.max_deployed_pct * 100)}
-              onChange={(e) =>
+              onChange={(e) => patchRisk({ max_deployed_pct: (Number(e.target.value) || 0) / 100 })}
+              onBlur={() =>
                 patchRisk({
                   max_deployed_pct:
-                    Math.min(100, Math.max(1, Number(e.target.value) || 1)) / 100,
+                    Math.min(100, Math.max(1, doc.risk.max_deployed_pct * 100 || 1)) / 100,
                 })
               }
             />

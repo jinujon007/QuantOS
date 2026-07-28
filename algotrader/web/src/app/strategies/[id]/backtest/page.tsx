@@ -141,6 +141,7 @@ export default function BacktestRequestPage({ params }: { params: Promise<{ id: 
                 id="start"
                 type="date"
                 min={ARCHIVE_FLOOR}
+                max={yesterdayISO()}
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
                 required
@@ -154,7 +155,8 @@ export default function BacktestRequestPage({ params }: { params: Promise<{ id: 
               <Input
                 id="end"
                 type="date"
-                min={ARCHIVE_FLOOR}
+                min={startDate}
+                max={yesterdayISO()}
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
                 required
@@ -169,8 +171,9 @@ export default function BacktestRequestPage({ params }: { params: Promise<{ id: 
                 max={10000000}
                 step={10000}
                 value={capital}
-                onChange={(e) =>
-                  setCapital(Math.min(10000000, Math.max(10000, Number(e.target.value) || 10000)))
+                onChange={(e) => setCapital(Number(e.target.value) || 0)}
+                onBlur={() =>
+                  setCapital(Math.min(10000000, Math.max(10000, capital || 10000)))
                 }
                 required
               />

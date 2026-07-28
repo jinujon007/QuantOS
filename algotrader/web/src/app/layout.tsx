@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Geist, Geist_Mono } from "next/font/google";
+import { NavLinks } from "@/components/nav-links";
 import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 
@@ -36,20 +37,7 @@ export default function RootLayout({
             <Link href="/" className="font-semibold tracking-tight">
               AlgoTrader
             </Link>
-            <div className="flex gap-4 text-sm">
-              <Link href="/dashboard" className="text-muted-foreground hover:text-foreground">
-                Dashboard
-              </Link>
-              <Link href="/strategies" className="text-muted-foreground hover:text-foreground">
-                Strategies
-              </Link>
-              <Link href="/deployments" className="text-muted-foreground hover:text-foreground">
-                Paper trading
-              </Link>
-              <Link href="/account" className="text-muted-foreground hover:text-foreground">
-                Account
-              </Link>
-            </div>
+            <NavLinks />
           </nav>
         </header>
         {children}
