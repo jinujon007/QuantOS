@@ -235,7 +235,11 @@ export default function DeploymentDetailPage({ params }: { params: Promise<{ id:
           {detail.pending_orders.length > 0 && (
             <>
               <h3 className="mb-2 mt-4 text-sm font-medium">
-                Queued for the next close ({detail.pending_orders.length})
+                {/* A stopped book never cycles again, so its leftover queue
+                    reads as pending orders that will in fact never fill. */}
+                {detail.status === "active"
+                  ? `Queued for the next close (${detail.pending_orders.length})`
+                  : `Cancelled when you stopped (${detail.pending_orders.length})`}
               </h3>
               <ul className="grid gap-1 text-sm text-muted-foreground">
                 {detail.pending_orders.map((order, i) => (

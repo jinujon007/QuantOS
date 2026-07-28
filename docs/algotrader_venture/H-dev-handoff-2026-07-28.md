@@ -1,4 +1,4 @@
-# H — Development Handoff (2026-07-28)
+# H — Development Handoff (2026-07-28, revised after the audit pass)
 
 **Purpose:** paste this into a new chat (or tell Claude "read docs/algotrader_venture/H-dev-handoff-2026-07-28.md") to continue AlgoTrader development with zero warm-up. No secrets in this file — machine-local facts live in `algotrader/infra/runbook-local.md` (gitignored).
 
@@ -6,72 +6,80 @@
 
 ## 1. What this project is
 
-**AlgoTrader** — customer-facing SaaS where a retail trader builds a trading strategy without code, backtests it on real NSE data, paper trades it, and (later, gated) deploys it live via their own broker. Built ON **QuantOS** (this repo's engine) as an unmodified library — never fork, never edit engine code. Commercial plan: venture docs A–E; technical source of truth: **`docs/algotrader_venture/F-mvp-technical-design.md`** (v2, adversarially reviewed). DSL semantics: **`G-dsl-semantics-v1.md`** (normative). Governance: **ADR-046..051** in `docs/adr/`.
+**AlgoTrader** — customer-facing SaaS where a retail trader builds a trading strategy without code, backtests it on real NSE data, paper trades it, and (later, gated) deploys it live via their own broker. Built ON **QuantOS** (this repo's engine) as a library: never fork it, and never bend engine code to suit the product. Genuine engine *defects* are fixed in the engine with their own tests (three were, see §5). Commercial plan: venture docs A–E; technical source of truth: **`docs/algotrader_venture/F-mvp-technical-design.md`** (v2). DSL semantics: **`G-dsl-semantics-v1.md`** (normative). Governance: **ADR-046..051** in `docs/adr/`.
 
-## 2. State: Demo MVP COMPLETE
+## 2. State: demo MVP built, audited, and verified end to end
 
-Branch **`feat/algotrader-demo-mvp`** (pushed, CI green, unmerged). One commit per work package:
+Branch **`feat/algotrader-demo-mvp`** (unmerged). AT-000..AT-007 delivered the demo; a four-agent audit plus a live walkthrough on 2026-07-28 found and fixed a substantial set of defects, including four that had made the real price path unusable.
 
 | Commit | Delivered |
 |---|---|
-| d7f6dae | Design doc F v2 + plans |
-| 958ff7e | AT-000 foundation: ADR-046..051, `algotrader/` boundary-gated skeleton, CI, compose |
-| 07b3c64 | AT-001 auth: Supabase OTP, JWT-verified tenant-scoped API, profiles, audit log |
-| 64e97fc | AT-002 DSL v1: 6 close-only indicators (pinned tests), fail-closed schema, evaluator |
-| d3b1265 | AT-004 builder UI + strategies CRUD (5-persona reviewed) |
-| a129d5c | AT-003 backtest engine + Postgres SKIP-LOCKED job queue + bhavcopy backfill to 2024-07-01 |
-| 82f864d | AT-005 results UI: tiles, equity chart, tables, disclosures |
-| fda04d9 | AT-006 multi-tenant paper: dsl_cycle, per-tenant kill switches, EOD fan-out, UI |
-| aac7bb4 | AT-007 dashboard aggregate + home |
-| d0f6c75 | Demo Freeze polish (12-finding review) |
-| db3ea41 | chore: inventory regen |
-| (local) | ES256/JWKS token verification (post-freeze fix — see §5) |
+| d7f6dae..aac7bb4 | AT-000..AT-007 (design, auth, DSL, builder, backtest engine + queue, results UI, multi-tenant paper, dashboard) |
+| d0f6c75 | Demo Freeze polish |
+| 34e2a21 | ES256/JWKS token verification |
+| fdb65e6 | Audit fixes: security, durability, risk cap |
+| 4b3691a | Schedule causality, retry storms, Bc parse defect |
+| 9ad3af5 | Unblock the production price path |
+| 46cd391 | Fixes for the defects found *in* those fixes |
 
-**Verification bar (all green):** 423+ pytest (pg suite against real Postgres), `mypy --strict` on `quantos_core` AND `algotrader`, ruff + format, determinism 3× byte-identical, web lint + build (11 routes), CI on GitHub.
+**Verified working end to end in the browser on real NSE data:** sign in → build strategy → backtest (2025-02-01 → 2026-07-28, 187 trades, +12.7%, Sharpe 0.54, −20.2% max drawdown) → paper trade (cycled on the 2026-07-28 close, queued 10 BUYs) → stop (kill switch engaged atomically).
 
-## 3. Architecture map (where things live)
+**Gates:** 471 pytest (122 algotrader + 349 engine, pg suite against real Postgres), `mypy --strict` on `quantos_core` AND `algotrader`, ruff check + format, web lint + build (11 routes).
+
+## 3. Architecture map
 
 ```
 algotrader/backend/domain/     dsl.py (schema=security boundary) · dsl_eval.py · indicators.py
-                               backtest.py · dsl_cycle.py · session.py (shared step) · schedule.py
-algotrader/backend/adapters/   db.py (profiles/strategies/audit) · backtests.py (jobs)
-                               paper.py (deployments/kill switches/state/events) · migrations/*.sql
-algotrader/backend/app/        main.py (factory) · auth.py (HS256+ES256/JWKS) · deps.py (Claims/Db)
+                               backtest.py · dsl_cycle.py · session.py · schedule.py
+algotrader/backend/adapters/   db.py · backtests.py · paper.py · archive.py (what data exists,
+                               which names are honestly priceable) · migrations/*.sql
+algotrader/backend/app/        main.py · auth.py · deps.py (Claims/Db/uuid_or_404/capital bounds)
                                routes_{strategies,backtests,deployments,dashboard}.py
-algotrader/backend/workers/    __main__.py (poll loop) · runner.py (backtest jobs) · paper_cycle.py (EOD fan-out)
-algotrader/web/src/            app/{login,account,dashboard,strategies/**,backtests/[id],deployments/**}
-                               components/builder/* · lib/{dsl,api,supabase}.ts
-tests/algotrader/              full suite; pg-marked tests need ALGOTRADER_TEST_DATABASE_URL
+algotrader/backend/workers/    __main__.py (poll loop) · runner.py (jobs + universe selection)
+                               paper_cycle.py (EOD fan-out)
+algotrader/web/src/            app/** · components/builder/* · lib/{dsl,api,supabase}.ts
+tests/algotrader/              pg-marked tests need ALGOTRADER_TEST_DATABASE_URL
 ```
 
-Hard rules: nothing outside `algotrader/` may import it (CI-enforced); algotrader imports quantos_core public surfaces only; tenant_id only from verified JWT; fail-closed everywhere; frozen root scripts untouched.
+Hard rules: nothing outside `algotrader/` imports it (CI-enforced); algotrader imports quantos_core public surfaces only; tenant_id only from a verified JWT; fail-closed everywhere.
 
 ## 4. How to run locally
 
-Follow **`algotrader/infra/runbook-local.md`** (gitignored; 4 PowerShell windows: Postgres → API :8000 → worker → web :4321). Web port is **4321** (3000/3001 occupied by unrelated apps on this machine). Supabase project ref `umwgoopxgiekwzbypmff`; login uses a Supabase **test phone number** (entry + fixed code in the runbook; no real SMS configured yet).
+Follow **`algotrader/infra/runbook-local.md`** (gitignored; 4 windows: Postgres → API :8000 → worker → web :4321).
 
-## 5. Known state / recent fixes not yet fully landed
+**Restart the API and worker after pulling code.** Both hold Python modules in memory; a stale worker silently re-runs old logic and looks like the fix didn't work. This cost real time during the audit.
 
-- **ES256/JWKS auth fix is committed-local only if `git log` shows it — otherwise working-tree**: Supabase signs user tokens ES256; `auth.py` now verifies HS256 (legacy secret) + ES256/RS256 (via `PyJWKClient`), `cryptography==46.0.4` added. CHECK: `git status` — if `auth.py`/`deps.py`/`test_auth.py`/`pyproject.toml` are dirty, commit as "AT-001 follow-up: ES256/JWKS verification" and refreeze `requirements-lock.txt` per its header method.
-- `getSupabase()` is a singleton now (multiple-client bug found live).
-- Login normalizes phone to digits-only `91XXXXXXXXXX` (Supabase matches test numbers literally, no "+").
-- `data/universe_pit.db` has a pre-existing uncommitted modification — operator state, never stage it.
-- First user walkthrough was mid-flight at handoff: signed in, dashboard was the next screen.
+## 5. What the audit changed
 
-## 6. Deliberately NOT built (gated — do not start without operator + legal)
+**Security.** A blank `ALGOTRADER_SUPABASE_JWT_SECRET` failed *open* — `os.environ.get` returns `""` for a declared-but-empty var, the guard tested `is None`, and an empty HS256 key verifies self-signed tokens for any tenant. Backtest and paper failures stored full tracebacks and exception messages in tenant-readable fields. One tenant could flood the shared queue and silently stop every other tenant's paper cycles.
 
-AT-008 billing (Razorpay), AT-009 Dhan broker + credential vault (needs lawyer + Dhan partnership), AT-010 live deploy (needs SEBI items + VAPT + ISO per F §3.7). TOTP step-up lands with AT-009 (first real protected action). Non-NIFTY500 universes fail closed (no index-membership data). Trailing stop / ATR / VWAP / volume / intraday = DSL v1.1+.
+**Correctness.** The worker held one uncommitted transaction across an entire poll iteration. Equal-weight sizing put ~100% of a book into a single name when only one ticker signalled — 6× the ADR-048 cap the schema claims to guarantee. "Weekly" meant "daily" in paper trading. Orphaned jobs stayed `running` forever. RSI read 100 on a flat series.
 
-## 7. Next steps (the ladder)
+**The real price path had never run.** Four defects stacked behind one another, each only reachable once the previous was fixed: the DSL serialized both `all` and `any` (crashing every strategy page); one NSE Bc row has an unquoted comma that made pandas reject the file, failing any window crossing 2024-08-21; the PIT universe stores yfinance-form tickers while bhavcopy uses bare symbols; and placeholder scrips plus mid-window listings have no prices at all.
 
-1. Finish the user walkthrough: build → backtest → paper trade → stop (verifies the whole demo end-to-end).
-2. Commit/push any dirty ES256 fix files (§5).
+**A second review pass then found five defects in those fixes** — including a calendar lookahead that raised on 2026-12-31 (the one day a weekly strategy must rebalance) and an IST-midnight SQL comparison that disabled the retry guard between 00:00 and 05:30 IST. Both were verified against the live calendar and database before fixing.
+
+## 6. Deliberately NOT built (gated — needs operator + legal)
+
+AT-008 billing, AT-009 Dhan broker + credential vault, AT-010 live deploy. TOTP step-up lands with AT-009. Non-NIFTY500 universes fail closed. Trailing stop / ATR / VWAP / volume / intraday = DSL v1.1+.
+
+## 7. Open decisions for the operator
+
+1. **A real split is missing from the corporate-actions archive.** SHRIRAMFIN split 1:5 on 2025-01-10 (close 2809.85 → 532.00), and no Bc file in the whole 512-bundle archive carries that record. The engine correctly halts rather than serve an unadjusted −81% jump, which means **any backtest window containing 2025-01-10 fails**. This is missing source data, not code. Options: fetch corporate actions from a second NSE source, or keep an operator-maintained override table. Nothing should paper over it — the band check is what caught it.
+2. **Bonus DEBENTURES classification.** A bonus of NCRPS (preference shares) is now correctly treated as *not* an equity bonus. `BONUS DEBENTURES 5:1` follows the same logic but stays in the fail-closed set that ADV-1's test pins. Moving it is a risk call, not a regex call.
 3. **Rotate all Supabase keys** before anyone else touches the app (they transited chat).
-4. PR `feat/algotrader-demo-mvp` → main, merge after CI.
-5. Lawyer call (gates AT-009/010) — 5 questions listed in F §4 parallel-tracks.
-6. Audience building per doc B (Telegram) — the demo now exists to show.
-7. Real SMS provider (MSG91/Twilio) when outsiders need login.
+4. **Universe narrowing is now disclosed but silent.** A backtest excludes members that had not listed at the window start and members with an unpriceable corporate action (25 of 504 over the demo window). F §3.5 covers it as survivorship; consider a UI line.
+5. Lawyer call (gates AT-009/010) — 5 questions in F §4 parallel-tracks.
 
-## 8. Working agreements (how this repo is developed)
+## 8. Next steps
 
-Plan per work package (`docs/superpowers/plans/`), TDD, one reviewable commit per WP, adversarial review before finalizing designs, every WP closes with: full gates + `tools/generate_inventory.py` + STATUS.md product-track line. Every deviation from a plan/ADR is recorded, never silent. Constitution + ADRs bind everything; new ADRs start at ADR-052.
+1. PR `feat/algotrader-demo-mvp` → main, merge after CI.
+2. Decide item 7.1 — until then, the demo must use a window that starts after 2025-01-10.
+3. Audience building per doc B (Telegram) — the demo now exists to show.
+4. Real SMS provider (MSG91/Twilio) when outsiders need login.
+
+## 9. Working agreements
+
+Plan per work package, TDD, one reviewable commit per WP, adversarial review before finalizing designs, every WP closes with: full gates + `tools/generate_inventory.py` + STATUS.md line. Every deviation from a plan/ADR is recorded, never silent. New ADRs start at ADR-052.
+
+**Lesson from this session:** 89 passing tests proved almost nothing about the production data path, because every test injected a synthetic price loader. All four stacked defects were invisible to that suite and only surfaced by using the product. Keep a smoke test that runs one small backtest against the real archive.
