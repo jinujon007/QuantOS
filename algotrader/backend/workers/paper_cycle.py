@@ -102,6 +102,16 @@ def run_due_cycles(conn: psycopg.Connection[Any], session: date, frame_loader: C
                 # After a few tries, park the book until the next session.
                 if paper.failed_attempts_today(conn, deployment_id) >= MAX_ATTEMPTS_PER_SESSION:
                     log.error("deployment %s parked for %s after repeated failures", deployment_id, session)
+                    # Parking consumes the session, so say so on the book's
+                    # own feed: last_cycled alone would read exactly like a
+                    # healthy day with no trades.
+                    paper.append_event(
+                        conn,
+                        deployment_id,
+                        tenant_id,
+                        "halt",
+                        {"reason": "parked after repeated failures", "session": session.isoformat()},
+                    )
                     paper.mark_cycled(conn, deployment_id, session)
             except Exception:  # noqa: BLE001 — event write itself failed; logged above
                 log.error("could not record error event for %s", deployment_id)

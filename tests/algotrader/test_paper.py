@@ -19,7 +19,7 @@ from algotrader.backend.adapters import db, paper
 from algotrader.backend.adapters.archive import latest_archived_session
 from algotrader.backend.app.config import AppSettings
 from algotrader.backend.app.main import create_app
-from algotrader.backend.workers.paper_cycle import run_due_cycles
+from algotrader.backend.workers.paper_cycle import MAX_ATTEMPTS_PER_SESSION, run_due_cycles
 from quantos_core.risk.kill_switch import KillSwitchState
 
 DATABASE_URL = os.environ.get("ALGOTRADER_TEST_DATABASE_URL")
@@ -285,3 +285,48 @@ def test_dashboard_aggregates_and_scopes(client: TestClient) -> None:
     assert len(dash["deployments"]) == 1
     assert dash["events"], "cycle events appear in the merged feed"
     assert all("deployment_name" in e for e in dash["events"])
+
+
+def test_repeated_failures_park_the_book_for_the_session(client: TestClient) -> None:
+    # Without parking, a standing cause (archive hole, short-history index
+    # entrant) is retried every POLL_SECONDS forever, writing an error
+    # event each time and flooding the tenant's feed.
+    tenant = str(uuid.uuid4())
+    dep = _deploy(client, tenant)
+
+    def always_fails(doc, session, held=frozenset()):  # type: ignore[no-untyped-def]
+        raise RuntimeError("archive hole")
+
+    assert DATABASE_URL is not None
+    with db.connect(DATABASE_URL, autocommit=True) as conn:
+        for _ in range(MAX_ATTEMPTS_PER_SESSION + 2):
+            run_due_cycles(conn, SESSION, always_fails)
+
+    detail = client.get(f"/api/deployments/{dep}", headers=bearer(tenant)).json()
+    errors = [e for e in detail["events"] if e["kind"] == "error"]
+    assert len(errors) == MAX_ATTEMPTS_PER_SESSION, "retries stop once the book is parked"
+    # Parking consumes the session, so it must be visible: last_cycled alone
+    # reads exactly like a healthy day with no trades.
+    parked = [e for e in detail["events"] if e["kind"] == "halt" and "parked" in str(e["detail"].get("reason", ""))]
+    assert parked, "a parked book says so on its own feed"
+    assert detail["last_cycled"] == SESSION.isoformat()
+
+
+def test_failed_deployment_retries_before_the_cap(client: TestClient) -> None:
+    # A transient failure must not cost the session on the first attempt.
+    tenant = str(uuid.uuid4())
+    dep = _deploy(client, tenant)
+    calls: list[int] = []
+
+    def flaky_once(doc, session, held=frozenset()):  # type: ignore[no-untyped-def]
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("transient")
+        return rising_frame(doc, session, held)
+
+    assert DATABASE_URL is not None
+    with db.connect(DATABASE_URL, autocommit=True) as conn:
+        run_due_cycles(conn, SESSION, flaky_once)  # fails, stays due
+        run_due_cycles(conn, SESSION, flaky_once)  # succeeds
+        state = paper.load_state(conn, dep)
+    assert state.last_updated == SESSION.isoformat()

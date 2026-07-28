@@ -5,15 +5,18 @@ wires the bhavcopy pipeline (`production_price_loader`)."""
 import logging
 from collections.abc import Sequence
 from datetime import date
+from pathlib import Path
 from typing import Any, Callable, Protocol
 
 import pandas as pd
 import psycopg
 
 from algotrader.backend.adapters import backtests
+from algotrader.backend.adapters.archive import symbols_trading_on, symbols_with_unpriceable_actions
 from algotrader.backend.domain.backtest import run_backtest
 from algotrader.backend.domain.dsl import StrategyDoc
 from quantos_core.portfolio.costs import ZerodhaDeliveryCostModel
+from quantos_core.utils.trading_calendar import sessions_between
 
 log = logging.getLogger("algotrader.worker")
 
@@ -45,12 +48,39 @@ def universe_tickers(universe_store: _UniverseStore, doc: StrategyDoc, as_of: da
     return [s for s in symbols if not s.startswith("DUMMY")]
 
 
-def production_price_loader(universe_store: _UniverseStore, provider: Any) -> PriceLoader:
+def tradeable_from(archive_dir: Path, pr_dir: Path, symbols: list[str], sessions: list[date]) -> list[str]:
+    """The window's honestly-priceable universe members.
+
+    Two exclusions, both forced by applying today's index membership to a
+    past window:
+    - members that had not listed at the window's start have no close, and
+      the frame's quality gate rejects any hole;
+    - members with a demerger, buy-back or rights issue inside the window
+      have a price jump the engine refuses to adjust for, because NSE's
+      record does not state the factor.
+
+    Either one would otherwise fail the entire backtest. Narrowing the
+    universe is the survivorship trade-off F §3.5 already discloses; the
+    alternative is serving prices we know are wrong.
+    """
+    trading = symbols_trading_on(archive_dir, sessions[0])
+    if not trading:  # session not archived — let the loader raise its own error
+        return symbols
+    unpriceable = symbols_with_unpriceable_actions(pr_dir, sessions)
+    return [s for s in symbols if s in trading and s not in unpriceable]
+
+
+def production_price_loader(
+    universe_store: _UniverseStore, provider: Any, archive_dir: Path, pr_dir: Path
+) -> PriceLoader:
     """Universe = PIT store's latest NIFTY500 snapshot (survivorship
     disclosure shipped with results, F §3.5)."""
 
     def load(doc: StrategyDoc, start: date, end: date) -> pd.DataFrame:
         tickers = universe_tickers(universe_store, doc, end)
+        sessions = sessions_between(start, end)
+        if sessions:
+            tickers = tradeable_from(archive_dir, pr_dir, tickers, sessions)
         frame: pd.DataFrame = provider.get_prices(tickers, start, end)
         return frame
 

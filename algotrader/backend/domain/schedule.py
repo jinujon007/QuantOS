@@ -24,8 +24,18 @@ def _is_week_end(day: date, listed_days: frozenset[str]) -> bool:
     iso_weekday = day.isoweekday()  # MON=1 .. SUN=7
     for offset in range(1, 8 - iso_weekday):
         later = day + timedelta(days=offset)
-        if _WEEKDAY_CODES[later.weekday()] in listed_days and is_trading_session(later):
-            return False
+        if _WEEKDAY_CODES[later.weekday()] not in listed_days:
+            continue
+        try:
+            if is_trading_session(later):
+                return False
+        except Exception:  # noqa: BLE001
+            # Past the exchange calendar's horizon (it is precomputed and
+            # ends 31 Dec of next year). Nothing later is knowable, so this
+            # day ends its week — which is right for 31 Dec itself, the one
+            # date whose lookahead crosses the bound and also a day every
+            # weekly strategy must rebalance on.
+            return True
     return True
 
 

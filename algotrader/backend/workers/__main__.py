@@ -16,10 +16,16 @@ from algotrader.backend.adapters.archive import latest_archived_session
 from algotrader.backend.app.config import load_settings
 from algotrader.backend.domain.dsl import StrategyDoc
 from algotrader.backend.workers.paper_cycle import run_due_cycles
-from algotrader.backend.workers.runner import execute_one, production_price_loader, universe_tickers
+from algotrader.backend.workers.runner import (
+    execute_one,
+    production_price_loader,
+    tradeable_from,
+    universe_tickers,
+)
 from quantos_core.data.bhavcopy_prices import BhavcopyPriceProvider
 from quantos_core.data.provider import Ticker
 from quantos_core.data.universe_store import SqliteUniverseStore
+from quantos_core.utils.trading_calendar import sessions_between
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("algotrader.worker")
@@ -37,16 +43,24 @@ def main() -> None:
         archive_dir=REPO / "data" / "bhavcopy",
         pr_dir=REPO / "data" / "nse_pr",
     )
+    archive_dir = REPO / "data" / "bhavcopy"
+    pr_dir = REPO / "data" / "nse_pr"
     store = SqliteUniverseStore(REPO / "data" / "universe_pit.db")
-    loader = production_price_loader(store, provider)
+    loader = production_price_loader(store, provider, archive_dir, pr_dir)
 
     # Cycle frames need indicator warm-up history behind the session:
     # max period 100 trading days ≈ 150 calendar days + margin. Held tickers
     # are added to the universe: one that has since left the index still
-    # needs a price, or its exit can never fill (C-6).
+    # needs a price, or its exit can never fill (C-6). Members that were not
+    # trading at the start of the warm-up window are dropped, exactly as in
+    # a backtest — one recent listing must not fail the whole cycle.
     def cycle_frame_loader(doc: StrategyDoc, session: date, held: frozenset[str]) -> pd.DataFrame:
-        tickers = [Ticker(t) for t in sorted(set(universe_tickers(store, doc, session)) | held)]
-        frame: pd.DataFrame = provider.get_prices(tickers, session - timedelta(days=220), session)
+        start = session - timedelta(days=220)
+        sessions = sessions_between(start, session)
+        names = sorted(set(universe_tickers(store, doc, session)) | held)
+        if sessions:
+            names = tradeable_from(archive_dir, pr_dir, names, sessions)
+        frame: pd.DataFrame = provider.get_prices([Ticker(t) for t in names], start, session)
         return frame
 
     log.info("algotrader worker up - polling backtest queue every %.0fs", POLL_SECONDS)

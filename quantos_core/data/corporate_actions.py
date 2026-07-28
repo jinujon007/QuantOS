@@ -49,8 +49,17 @@ _COMPUTABLE_FAMILY = re.compile(r"\bBONUS\b|FVSPLT|FVCONS|\bSPLIT\b|\bSPLT\b|\bC
 #: worth surfacing when a quality check fails. Word-bounded so
 #: DEMERGER/DIVESTMENT-style purposes never match via the DIV
 #: substring (ADV-5).
+#: NSE spells dividends many ways and the word-bounded DIV/INT tokens miss
+#: most of them: a scan of the whole archive finds DIV (13742) but also
+#: INTDIV (3834), SPLDIV, SPDV, INTDV, DVSPDV, SPDIV, SPLDV, DIVRS,
+#: SPECIALDIV, INDIV, GDIV. Every one is an interim/special/final cash
+#: dividend, which the exchange does not price-adjust — treating them as
+#: uncomputable price-affecting actions made them the bulk of the records
+#: named in every quality failure. DISTRIBUTION (InvIT/REIT) is left out
+#: deliberately: those do move the unit price.
 _NO_PRICE_EFFECT = re.compile(
-    r"\bDIV\b|\bDIVIDEND\b|\bINT\b|\bINTEREST\b|\bAGM\b|\bEGM\b|GENERAL MEETING|\bREDEMPTION\b"
+    r"\b(?:[A-Z]*DIV[A-Z]*|[A-Z]*DV)\b|\bINTEREST\b|\bINT\b"
+    r"|\bAGM\b|\bEGM\b|GENERAL MEETING|\bREDEMPTION\b"
 )
 #: Preference-share instruments. A "bonus" of these does not change the
 #: equity share count, so its ratio is not an equity adjustment factor.
@@ -120,12 +129,17 @@ def _read_bc_rows(bc_bytes: bytes) -> pd.DataFrame:
     engine silently shifts a mis-width row left, so EX_DT lands in the
     wrong column and the record parses as plausible garbage.
     """
-    reader = csv.reader(io.StringIO(bc_bytes.decode("utf-8", "replace")))
+    # utf-8-sig strips a BOM (Excel round-trips add one, and a BOM'd first
+    # column name would fail the required-column check); undecodable bytes
+    # still raise rather than being replaced with U+FFFD, which would
+    # silently mangle a SYMBOL until it matched no ticker.
+    reader = csv.reader(io.StringIO(bc_bytes.decode("utf-8-sig")))
     try:
         header = [c.strip() for c in next(reader)]
     except StopIteration:
         raise DataFetchError("Bc corporate-actions file is empty") from None
     width = len(header)
+    ex_dt_at = header.index("EX_DT") if "EX_DT" in header else -1
     rows: list[list[str]] = []
     for line_no, fields in enumerate(reader, start=2):
         if not any(f.strip() for f in fields):
@@ -135,7 +149,17 @@ def _read_bc_rows(bc_bytes: bytes) -> pd.DataFrame:
                 f"Bc row {line_no} has {len(fields)} fields, expected {width} — "
                 "NSE format change? Revisit ADR-045."
             )
-        rows.append([*fields[: width - 1], ",".join(fields[width - 1 :])])
+        row = [*fields[: width - 1], ",".join(fields[width - 1 :])]
+        if len(fields) > width and ex_dt_at >= 0 and not _parse_ex_date(row[ex_dt_at]):
+            # Folding assumes the stray comma is in the trailing PURPOSE.
+            # SECURITY is unquoted free text too, and a comma there shifts
+            # every later field right, so EX_DT would silently read blank
+            # and the record would vanish. Refuse rather than drop it.
+            raise DataFetchError(
+                f"Bc row {line_no} has {len(fields)} fields and no readable EX_DT after folding — "
+                "the extra comma is not in PURPOSE. Revisit ADR-045."
+            )
+        rows.append(row)
     return pd.DataFrame(rows, columns=header, dtype=str)
 
 

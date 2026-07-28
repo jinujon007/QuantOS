@@ -81,6 +81,29 @@ def test_row_with_too_few_fields_still_fails_closed() -> None:
         parse_bc_csv(bc_bytes("EQ,ACME,Acme Ltd,2026-07-15"))
 
 
+def test_byte_order_mark_is_stripped() -> None:
+    # A BOM'd header (Excel round-trip) would otherwise make the first
+    # column "﻿SERIES" and reject the file as missing a required column
+    # — discarding every corporate action in it.
+    payload = b"\xef\xbb\xbf" + bc_bytes("EQ,ACME,Acme Ltd,2026-07-15,,,2026-07-14,,,BONUS 1:1")
+    assert parse_bc_csv(payload) == [CorporateActionRecord(symbol="ACME", ex_date=D2, purpose="BONUS 1:1")]
+
+
+def test_undecodable_bytes_fail_closed() -> None:
+    payload = bc_bytes("EQ,ACME,Acme Ltd,2026-07-15,,,2026-07-14,,,BONUS 1:1").replace(b"ACME", b"AC\xffME")
+    with pytest.raises(DataFetchError, match="Unreadable"):
+        parse_bc_csv(payload)
+
+
+def test_overflow_that_is_not_in_purpose_fails_closed() -> None:
+    # A comma in SECURITY (also unquoted free text) shifts every later
+    # field right, so EX_DT reads blank and the record would silently
+    # vanish. Refuse instead — a dropped bonus serves unadjusted prices.
+    row = "EQ,ACME,Acme Ltd, India,2026-07-15,,,2026-07-14,,,BONUS 1:1"
+    with pytest.raises(DataFetchError, match="not in PURPOSE"):
+        parse_bc_csv(bc_bytes(row))
+
+
 def test_missing_required_column_fails_closed() -> None:
     broken = bc_bytes().replace(b"EX_DT", b"RENAMED")
     with pytest.raises(DataFetchError, match="missing required columns"):

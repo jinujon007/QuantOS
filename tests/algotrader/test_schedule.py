@@ -78,6 +78,15 @@ def test_weekly_across_iso_year_boundary_is_one_week() -> None:
     assert evaluation_dates(frame, doc_with("weekly")) == {pd.Timestamp("2026-01-02")}
 
 
+def test_weekly_at_the_calendars_upper_bound() -> None:
+    # The exchange calendar is precomputed and ends 31 Dec of next year, so
+    # the lookahead from 2026-12-31 (a Thursday session, and the last
+    # trading day of the year) queries past its bound. That must not raise:
+    # it would break the one rebalance every weekly strategy needs most.
+    frame = index_of("2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31")
+    assert evaluation_dates(frame, doc_with("weekly")) == {pd.Timestamp("2026-12-31")}
+
+
 def test_weekly_single_listed_day_evaluates_on_that_day() -> None:
     frame = index_of("2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09")
     assert evaluation_dates(frame, doc_with("weekly", ["WED"])) == {pd.Timestamp("2026-01-07")}

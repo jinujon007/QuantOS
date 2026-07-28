@@ -20,7 +20,7 @@ from algotrader.backend.app.config import AppSettings
 from algotrader.backend.app.main import create_app
 from algotrader.backend.app.routes_backtests import MAX_PENDING_PER_TENANT
 from algotrader.backend.domain.dsl import StrategyDoc
-from algotrader.backend.workers.runner import execute_one, universe_tickers
+from algotrader.backend.workers.runner import execute_one, tradeable_from, universe_tickers
 
 DATABASE_URL = os.environ.get("ALGOTRADER_TEST_DATABASE_URL")
 
@@ -314,3 +314,61 @@ def test_universe_tickers_fail_closed_off_nifty500() -> None:
     doc = StrategyDoc.model_validate({**DOC, "universe": {"source": "pit_index", "index": "NIFTY50"}})
     with pytest.raises(ValueError, match="NIFTY500"):
         universe_tickers(Store(), doc, date(2026, 7, 24))
+
+
+def test_tradeable_from_drops_members_not_yet_listed(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    # A backtest applies today's index membership to a past window, so it
+    # always names companies that listed part-way through it (ABDL has no
+    # close on 2024-07-01). The frame's quality gate rejects any hole, so
+    # one recent listing would fail the whole backtest.
+    from unittest.mock import patch
+
+    with patch("algotrader.backend.workers.runner.symbols_trading_on", return_value=frozenset({"RELIANCE", "TCS"})):
+        with patch("algotrader.backend.workers.runner.symbols_with_unpriceable_actions", return_value=frozenset()):
+            names = tradeable_from(tmp_path, tmp_path, ["RELIANCE", "ABDL", "TCS"], [date(2024, 7, 1)])
+        assert names == ["RELIANCE", "TCS"]
+
+
+def test_tradeable_from_keeps_everything_when_the_session_is_missing(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    # No archived file for that session: say nothing and let the price
+    # loader raise its own, more specific error.
+    names = ["RELIANCE", "ABDL"]
+    assert tradeable_from(tmp_path, tmp_path, names, [date(2024, 7, 1)]) == names
+
+
+def test_tradeable_from_drops_names_with_unpriceable_actions(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    # A demerger or buy-back moves the price by an amount NSE's record does
+    # not state, so the engine refuses to adjust and its quality gate halts
+    # on the jump. One such name in a 500-name window would fail the whole
+    # backtest, so the name leaves the universe instead.
+    from unittest.mock import patch
+
+    with (
+        patch(
+            "algotrader.backend.workers.runner.symbols_trading_on",
+            return_value=frozenset({"RELIANCE", "ITC", "TCS"}),
+        ),
+        patch(
+            "algotrader.backend.workers.runner.symbols_with_unpriceable_actions",
+            return_value=frozenset({"ITC"}),
+        ),
+    ):
+        names = tradeable_from(tmp_path, tmp_path, ["RELIANCE", "ITC", "TCS"], [date(2024, 7, 1)])
+    assert names == ["RELIANCE", "TCS"]
+
+
+def test_stale_running_job_is_requeued_and_fresh_one_is_not(client: TestClient) -> None:
+    tenant = str(uuid.uuid4())
+    sid = _create_strategy(client, tenant)
+    client.post("/api/backtests", headers=bearer(tenant), json={"strategy_id": sid, **REQUEST})
+
+    assert DATABASE_URL is not None
+    with db.connect(DATABASE_URL) as conn:
+        claimed = backtests.claim_next(conn)
+        assert claimed is not None
+        assert backtests.requeue_stale(conn) == 0  # started seconds ago: still working
+        with conn.transaction():  # pretend the worker died two hours ago
+            conn.execute("UPDATE backtests SET started_at = now() - interval '2 hours' WHERE status = 'running'")
+        assert backtests.requeue_stale(conn) >= 1
+        row = backtests.load_claimed(conn, claimed[0])
+    assert row is not None and row.status == "queued"  # claimable again, not stranded
