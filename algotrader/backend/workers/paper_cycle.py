@@ -74,35 +74,42 @@ def run_due_cycles(conn: psycopg.Connection[Any], session: date, frame_loader: C
             state = paper.load_state(conn, deployment_id)
             outcome = run_dsl_cycle(state, doc, closes, costs=ZerodhaDeliveryCostModel())
 
-            if not outcome.already_ran:
-                paper.save_state(conn, deployment_id, outcome.state)
-                for fill in outcome.fills:
+            # State, its fills, and the cycled marker commit together: the
+            # state carries the same-day idempotence key, so a crash between
+            # them would suppress the retry AND lose the fills it reported.
+            with conn.transaction():
+                if not outcome.already_ran:
+                    paper.save_state(conn, deployment_id, outcome.state)
+                    for fill in outcome.fills:
+                        paper.append_event(
+                            conn,
+                            deployment_id,
+                            tenant_id,
+                            "fill",
+                            {
+                                "side": fill.side,
+                                "ticker": fill.ticker,
+                                "shares": round(fill.shares, 6),
+                                "price": fill.price,
+                                "reason": fill.reason,
+                            },
+                        )
                     paper.append_event(
                         conn,
                         deployment_id,
                         tenant_id,
-                        "fill",
-                        {
-                            "side": fill.side,
-                            "ticker": fill.ticker,
-                            "shares": round(fill.shares, 6),
-                            "price": fill.price,
-                            "reason": fill.reason,
-                        },
+                        "cycle",
+                        {"date": session.isoformat(), "value": round(outcome.value, 2)},
                     )
-                paper.append_event(
-                    conn,
-                    deployment_id,
-                    tenant_id,
-                    "cycle",
-                    {"date": session.isoformat(), "value": round(outcome.value, 2)},
-                )
-            paper.mark_cycled(conn, deployment_id, session)
+                paper.mark_cycled(conn, deployment_id, session)
             ran += 1
         except Exception as exc:  # noqa: BLE001 — tenant boundary: record, never block the fan-out
-            log.error("paper cycle failed for deployment %s: %s", deployment_id, exc)
+            # Event detail is tenant-readable: class name only, message to the log.
+            log.exception("paper cycle failed for deployment %s", deployment_id)
             try:
-                paper.append_event(conn, deployment_id, tenant_id, "error", {"message": str(exc)[:500]})
+                paper.append_event(
+                    conn, deployment_id, tenant_id, "error", {"error_type": type(exc).__name__}
+                )
             except Exception:  # noqa: BLE001 — event write itself failed; logged above
                 log.error("could not record error event for %s", deployment_id)
     return ran

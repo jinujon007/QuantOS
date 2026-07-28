@@ -28,7 +28,7 @@ Parameter bounds: every period 2–100 (until the bhavcopy backfill lands, F §3
 
 1. **Kept:** current holdings whose **exit** group is NOT satisfied, alphabetical. A holding is never force-sold because `max_positions` was lowered — kept holdings may exceed the cap (weights just shrink).
 2. **Entries:** non-held tickers whose **entry** group IS satisfied fill remaining `max_positions` slots in **alphabetical ticker order** (deterministic tiebreak).
-3. **Weights:** equal weight = `(max_deployed_pct / (1 + buy_cost_rate)) / n_selected` — the buy-side cost headroom means the debit including costs equals deployable capital, so the last order is never dropped for insufficient cash (the TD-017 lesson).
+3. **Weights:** equal weight = `min((max_deployed_pct / (1 + buy_cost_rate)) / n_selected, 15%)` — the buy-side cost headroom means the debit including costs equals deployable capital, so the last order is never dropped for insufficient cash (the TD-017 lesson). The per-name clamp is the ADR-048 platform cap: dividing by `n_selected` alone breaches it whenever fewer tickers signal than there are slots (one candidate ⇒ ~100% in one name), so the unallocated remainder stays in cash. *(Revised 2026-07-28 — the original rule divided by `n_selected` unconditionally, which contradicted the ADR-048 claim that schema bounds make the cap unbreachable.)*
 4. **Stance:** selected nonempty ⇒ `rebalance`; empty with positions held ⇒ `cash` (liquidate); empty with nothing held ⇒ `hold` (do nothing).
 5. Platform cap (ADR-048): the schema rejects any doc where `max_deployed_pct / max_positions > 15%`.
 

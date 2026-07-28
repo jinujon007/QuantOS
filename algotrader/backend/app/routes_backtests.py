@@ -8,8 +8,9 @@ closed with a clear message.
 """
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,6 +23,13 @@ router = APIRouter(prefix="/api/backtests")
 ARCHIVE_FLOOR = date(2024, 7, 1)
 MIN_CAPITAL = 10_000.0
 MAX_CAPITAL = 10_000_000.0
+MAX_PENDING_PER_TENANT = 3
+
+
+def _today_ist() -> date:
+    """Market-local today. A UTC-hosted server would otherwise reject the
+    last completed NSE session as "not in the past" until 05:30 IST."""
+    return datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
 
 class BacktestRequest(BaseModel):
@@ -77,8 +85,16 @@ def request_backtest(body: BacktestRequest, claims: Claims, conn: Db) -> dict[st
         )
     if body.end_date <= body.start_date:
         raise HTTPException(status_code=422, detail="End date must be after the start date.")
-    if body.end_date >= date.today():
+    if body.end_date >= _today_ist():
         raise HTTPException(status_code=422, detail="End date must be in the past.")
+    if backtests.pending_count(conn, claims.tenant_id) >= MAX_PENDING_PER_TENANT:
+        # One shared worker serves every tenant, and it drains this queue
+        # before running the EOD paper cycles: an unbounded backlog from one
+        # tenant would silently stop every other tenant's book from cycling.
+        raise HTTPException(
+            status_code=429,
+            detail="You already have backtests waiting. Let those finish first.",
+        )
 
     row = backtests.enqueue(
         conn,

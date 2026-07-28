@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from algotrader.backend.adapters import db
+from algotrader.backend.adapters import backtests, db
 from algotrader.backend.app.config import load_settings
 from algotrader.backend.domain.dsl import StrategyDoc
 from algotrader.backend.workers.paper_cycle import latest_archived_session, run_due_cycles
@@ -23,6 +23,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("algotrader.worker")
 
 POLL_SECONDS = 2.0
+MAX_JOBS_PER_POLL = 20
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -45,9 +46,15 @@ def main() -> None:
     log.info("algotrader worker up - polling backtest queue every %.0fs", POLL_SECONDS)
     while True:
         try:
-            with db.connect(settings.database_url) as conn:
-                while execute_one(conn, loader):
-                    pass  # drain the backtest queue before paper cycles
+            with db.connect(settings.database_url, autocommit=True) as conn:
+                orphaned = backtests.requeue_stale(conn)
+                if orphaned:
+                    log.warning("requeued %d backtest(s) orphaned by a dead worker", orphaned)
+                # Bounded drain: an unbounded queue must never starve the EOD
+                # paper cycles, which are the deployments' only heartbeat.
+                for _ in range(MAX_JOBS_PER_POLL):
+                    if not execute_one(conn, loader):
+                        break
                 session = latest_archived_session(REPO / "data" / "bhavcopy")
                 if session is not None:
                     run_due_cycles(conn, session, cycle_frame_loader)

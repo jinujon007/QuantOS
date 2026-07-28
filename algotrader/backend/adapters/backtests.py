@@ -74,6 +74,14 @@ def enqueue(
     return _to_row(row)
 
 
+def pending_count(conn: psycopg.Connection[Any], tenant_id: str) -> int:
+    row = conn.execute(
+        "SELECT count(*) FROM backtests WHERE user_id = %s AND status IN ('queued', 'running')",
+        (tenant_id,),
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
 def get_backtest(conn: psycopg.Connection[Any], tenant_id: str, backtest_id: str) -> BacktestRow | None:
     row = conn.execute(
         f"SELECT {_COLS} FROM backtests WHERE user_id = %s AND id = %s",
@@ -119,6 +127,26 @@ def claim_next(conn: psycopg.Connection[Any]) -> tuple[str, str] | None:
             (row[0],),
         )
         return str(row[0]), str(row[1])
+
+
+STALE_RUNNING_MINUTES = 30
+
+
+def requeue_stale(conn: psycopg.Connection[Any]) -> int:
+    """Return jobs orphaned by a dead worker to the queue.
+
+    ``claim_next`` commits 'running' before execution, so a worker killed
+    mid-job leaves a row nothing will ever claim, complete, or fail — the
+    user watches a spinner forever. Anything still 'running' well past the
+    longest plausible backtest is assumed orphaned.
+    """
+    with conn.transaction():
+        result = conn.execute(
+            "UPDATE backtests SET status = 'queued', started_at = NULL "
+            "WHERE status = 'running' AND started_at < now() - %s::interval",
+            (f"{STALE_RUNNING_MINUTES} minutes",),
+        )
+        return result.rowcount
 
 
 def load_claimed(conn: psycopg.Connection[Any], backtest_id: str) -> BacktestRow | None:

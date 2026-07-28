@@ -32,8 +32,16 @@ class StrategyRow(BaseModel):
     updated_at: datetime
 
 
-def connect(database_url: str) -> psycopg.Connection[Any]:
-    return psycopg.connect(database_url)
+def connect(database_url: str, *, autocommit: bool = False) -> psycopg.Connection[Any]:
+    """Open a connection.
+
+    Default (API): one implicit transaction per request, committed when the
+    ``with`` block exits — a route's writes land together or not at all.
+    ``autocommit=True`` (worker): each ``conn.transaction()`` block commits on
+    its own, so a long poll iteration never pins one open transaction holding
+    row locks and hiding finished work from other connections.
+    """
+    return psycopg.connect(database_url, autocommit=autocommit)
 
 
 def run_migrations(conn: psycopg.Connection[Any]) -> list[str]:

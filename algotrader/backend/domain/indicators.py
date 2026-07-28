@@ -36,7 +36,10 @@ def ema(closes: pd.Series, period: int) -> pd.Series:
 
 def rsi(closes: pd.Series, period: int) -> pd.Series:
     # Wilder smoothing: alpha = 1/period over gains/losses, seeded at the
-    # first delta. All-gain windows pin RSI to 100 (avg_loss = 0).
+    # first delta. All-gain windows pin RSI to 100 (avg_loss = 0); a window
+    # with no movement at all is NaN, not 100 — zero gains and zero losses
+    # carry no signal, and calling it "overbought" would fire exit rules on
+    # a flatlining illiquid ticker.
     delta = closes.diff()
     gains = delta.clip(lower=0.0)
     losses = (-delta).clip(lower=0.0)
@@ -44,7 +47,7 @@ def rsi(closes: pd.Series, period: int) -> pd.Series:
     avg_loss = losses.iloc[1:].ewm(alpha=1.0 / period, adjust=False).mean()
     out = pd.Series(np.nan, index=closes.index)
     computed = 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
-    computed = computed.where(avg_loss > 0, 100.0)
+    computed = computed.where(avg_loss > 0, np.where(avg_gain > 0, 100.0, np.nan))
     out.loc[avg_gain.index] = computed
     # Warm after `period` deltas = period+1 closes.
     return out.where(_warm_mask(closes, period + 1))

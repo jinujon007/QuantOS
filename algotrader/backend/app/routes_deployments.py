@@ -99,9 +99,11 @@ def stop(deployment_id: str, claims: Claims, conn: Db) -> dict[str, Any]:
     row = paper.get_deployment(conn, claims.tenant_id, resolved)
     if row is None:
         raise HTTPException(status_code=404, detail="deployment not found")
-    if row.status != "active":
+    # The adapter's guarded UPDATE is the authority on "was it still active?":
+    # a status read here would let two concurrent stops both pass and both
+    # append a halt event for one actual stop.
+    if not paper.stop_deployment(conn, claims.tenant_id, resolved):
         raise HTTPException(status_code=409, detail="already stopped")
-    paper.stop_deployment(conn, claims.tenant_id, resolved)
     paper.append_event(conn, resolved, claims.tenant_id, "halt", {"reason": "stopped by user"})
     db.append_audit(conn, claims.tenant_id, "deployment.stopped", {"deployment_id": resolved})
     refreshed = paper.get_deployment(conn, claims.tenant_id, resolved)

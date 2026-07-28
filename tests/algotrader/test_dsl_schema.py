@@ -205,3 +205,12 @@ def test_round_trip_is_stable() -> None:
     doc = StrategyDoc.model_validate(VALID)
     again = StrategyDoc.model_validate(doc.model_dump())
     assert again == doc
+
+
+def test_condition_group_dumps_exactly_one_mode_key() -> None:
+    # The web client discriminates the group union by key presence
+    # ("all" in group) — a null-valued sibling key breaks every consumer.
+    doc = StrategyDoc.model_validate(VALID)
+    dumped = doc.model_dump(mode="json")
+    assert set(dumped["entry"].keys()) == {"all"}
+    assert set(dumped["exit"].keys()) == {"any"}

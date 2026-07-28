@@ -102,6 +102,28 @@ def test_settings_auth_fields_default_none() -> None:
     assert settings.database_url is None
 
 
+def test_blank_auth_env_is_treated_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A declared-but-empty env var ("VAR=" in a .env, an unset compose
+    # interpolation) must not be mistaken for a configured secret — an
+    # empty HS256 key verifies attacker-forged tokens for any tenant.
+    monkeypatch.setenv("ALGOTRADER_ENV", "dev")
+    monkeypatch.setenv("ALGOTRADER_SUPABASE_URL", "")
+    monkeypatch.setenv("ALGOTRADER_SUPABASE_JWT_SECRET", "")
+    monkeypatch.setenv("ALGOTRADER_DATABASE_URL", "   ")
+    settings = load_settings()
+    assert settings.supabase_url is None
+    assert settings.supabase_jwt_secret is None
+    assert settings.database_url is None
+    client = TestClient(create_app(settings))
+    assert client.get("/api/me", headers=bearer()).status_code == 503
+
+
+def test_blank_secret_cannot_be_injected_into_settings() -> None:
+    # Defense in depth: even constructed directly, a blank credential refuses.
+    with pytest.raises(ValidationError):
+        AppSettings(environment="dev", supabase_jwt_secret="")
+
+
 def test_load_settings_reads_auth_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ALGOTRADER_ENV", "dev")
     monkeypatch.setenv("ALGOTRADER_SUPABASE_URL", "https://proj.supabase.co")

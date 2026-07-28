@@ -132,12 +132,16 @@ export function defaultDoc(): StrategyDoc {
   };
 }
 
+// Tolerate a null-valued unused mode: the server omits it, but rows written
+// before that fix still carry {"all": null, "any": [...]}.
 export function groupConditions(group: ConditionGroup): Condition[] {
-  return "all" in group ? group.all : group.any;
+  const g = group as { all?: Condition[] | null; any?: Condition[] | null };
+  return g.all ?? g.any ?? [];
 }
 
 export function groupMode(group: ConditionGroup): "all" | "any" {
-  return "all" in group ? "all" : "any";
+  const g = group as { all?: Condition[] | null };
+  return g.all ? "all" : "any";
 }
 
 export function makeGroup(mode: "all" | "any", conditions: Condition[]): ConditionGroup {

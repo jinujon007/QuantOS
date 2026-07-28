@@ -9,9 +9,10 @@ validation — never a silent default.
 Exact evaluation semantics: docs/algotrader_venture/G-dsl-semantics-v1.md.
 """
 
-from typing import Annotated, Literal, Union
+from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
+from pydantic_core.core_schema import SerializerFunctionWrapHandler
 
 SINGLE_NAME_CAP = 0.15  # platform policy, ADR-048 — not user-tunable
 
@@ -98,6 +99,13 @@ class ConditionGroup(_Frozen):
         if (self.all is None) == (self.any is None):
             raise ValueError("condition group requires exactly one of 'all' or 'any'")
         return self
+
+    @model_serializer(mode="wrap")
+    def _only_the_chosen_mode(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        # Consumers discriminate this union by key presence ("all" in group),
+        # so the unused mode must be absent, not null.
+        dumped: dict[str, Any] = handler(self)
+        return {key: value for key, value in dumped.items() if value is not None}
 
     @property
     def conditions(self) -> tuple[Condition, ...]:

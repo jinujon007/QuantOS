@@ -5,6 +5,7 @@ row), per-tenant isolation (one book's cycle never touches another's),
 kill-switch halt, daily-cadence DSL actually cycling daily, stop flow.
 """
 
+import json
 import os
 import uuid
 from datetime import UTC, date, datetime, timedelta
@@ -164,6 +165,9 @@ def test_one_tenants_failure_never_blocks_the_fanout(client: TestClient) -> None
     detail_b = client.get(f"/api/deployments/{dep_b}", headers=bearer(tenant_b)).json()
     error_events = [e for e in detail_a["events"] if e["kind"] == "error"]
     assert error_events, "failed tenant gets an error event on its own book"
+    # The event is tenant-readable: class name only, never the exception text.
+    assert error_events[0]["detail"] == {"error_type": "RuntimeError"}
+    assert "archive hole" not in json.dumps(detail_a)
     assert detail_b["last_cycled"] == SESSION.isoformat()  # neighbor cycled fine
 
 

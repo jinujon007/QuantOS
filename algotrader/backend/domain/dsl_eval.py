@@ -25,6 +25,7 @@ import pandas as pd
 
 from algotrader.backend.domain import indicators as ind
 from algotrader.backend.domain.dsl import (
+    SINGLE_NAME_CAP,
     Condition,
     ConditionGroup,
     ConstOperand,
@@ -135,5 +136,9 @@ def evaluate(doc: StrategyDoc, ctx: DslContext, *, buy_cost_rate: float) -> Targ
         return TargetWeights(stance="cash" if ctx.holdings else "hold")
 
     deployable = doc.risk.max_deployed_pct / (1.0 + buy_cost_rate)
-    weight = deployable / len(selected)
+    # The schema only proves deployable/max_positions ≤ the cap. With fewer
+    # candidates than slots, splitting across them alone would concentrate
+    # far past it (one candidate ⇒ ~100% in one name), so clamp per name and
+    # leave the unallocated remainder in cash (ADR-048 is platform policy).
+    weight = min(deployable / len(selected), SINGLE_NAME_CAP)
     return TargetWeights(stance="rebalance", weights={t: weight for t in selected})

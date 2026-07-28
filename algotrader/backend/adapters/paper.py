@@ -13,6 +13,7 @@ import json
 from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import psycopg
 from pydantic import BaseModel, ConfigDict
@@ -119,7 +120,9 @@ def create_deployment(
             cash=capital,
             positions={},
             pending=[],
-            start_date=datetime.now().strftime("%Y-%m-%d"),
+            # Market-local: a UTC-hosted server would stamp yesterday's date
+            # on books opened before 05:30 IST.
+            start_date=datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d"),
             last_updated="",
             last_rebalance_date="",
         )

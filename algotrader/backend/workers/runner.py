@@ -3,7 +3,6 @@ loader is injected so tests run on synthetic frames and production
 wires the bhavcopy pipeline (`production_price_loader`)."""
 
 import logging
-import traceback
 from collections.abc import Sequence
 from datetime import date
 from typing import Any, Callable, Protocol
@@ -49,9 +48,10 @@ def execute_one(conn: psycopg.Connection[Any], price_loader: PriceLoader) -> boo
     if claimed is None:
         return False
     backtest_id, _user_id = claimed
-    row = backtests.load_claimed(conn, backtest_id)
-    assert row is not None  # claimed a moment ago
     try:
+        row = backtests.load_claimed(conn, backtest_id)
+        if row is None:  # claimed a moment ago; only a concurrent delete explains this
+            raise LookupError(f"claimed backtest {backtest_id} vanished")
         doc = StrategyDoc.model_validate(row.doc)
         closes = price_loader(doc, row.start_date, row.end_date)
         result = run_backtest(
@@ -69,6 +69,9 @@ def execute_one(conn: psycopg.Connection[Any], price_loader: PriceLoader) -> boo
         )
         log.info("backtest %s done: %s", backtest_id, result.metrics)
     except Exception as exc:  # noqa: BLE001 — job boundary: record + alert, never crash the worker
-        log.error("backtest %s failed: %s", backtest_id, exc)
-        backtests.fail(conn, backtest_id, f"{type(exc).__name__}: {exc}\n{traceback.format_exc()[-1500:]}")
+        # The stored reason is tenant-readable (routes_backtests._summary),
+        # so only the exception class goes to the database; the message and
+        # traceback — server paths, SQL, operator instructions — stay in the log.
+        log.exception("backtest %s failed", backtest_id)
+        backtests.fail(conn, backtest_id, type(exc).__name__)
     return True

@@ -61,6 +61,26 @@ def test_rsi_all_gains_is_100() -> None:
     assert out.iloc[5] == pytest.approx(100.0)
 
 
+def test_rsi_all_losses_is_0() -> None:
+    falling = pd.Series(
+        [6.0, 5.0, 4.0, 3.0, 2.0, 1.0],
+        index=pd.date_range("2026-01-01", periods=6, freq="D"),
+    )
+    out = ind.rsi(falling, period=3)
+    assert out.iloc[5] == pytest.approx(0.0)
+
+
+def test_rsi_flat_series_is_nan_not_100() -> None:
+    # An unchanged close has avg_gain = avg_loss = 0. Reading that as 100
+    # (Wilder's all-gain convention) makes a dead illiquid ticker look
+    # maximally overbought: "RSI > 70" exits fire and "RSI < 30" entries
+    # become impossible on a stock that never moved. No movement is no
+    # signal — NaN, per this module's fail-closed warm-up contract.
+    flat = pd.Series([10.0] * 6, index=pd.date_range("2026-01-01", periods=6, freq="D"))
+    out = ind.rsi(flat, period=3)
+    assert out.iloc[3:].isna().all()
+
+
 def test_macd_components() -> None:
     closes = pd.Series(np.linspace(10, 20, 40), index=pd.date_range("2026-01-01", periods=40, freq="D"))
     line = ind.macd_line(closes, fast=3, slow=6)

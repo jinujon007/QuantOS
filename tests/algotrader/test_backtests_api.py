@@ -4,6 +4,7 @@ The worker's execute_one runs with an injected synthetic price loader —
 no bhavcopy archive needed in tests (fixture-based, Constitution VII).
 """
 
+import json
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -176,4 +177,8 @@ def test_failed_job_records_error(client: TestClient) -> None:
 
     detail = client.get(f"/api/backtests/{bid}", headers=bearer(tenant)).json()
     assert detail["status"] == "failed"
-    assert "archive corrupted" in detail["error"]
+    # The reason is tenant-readable: exception class only. The message and
+    # traceback (server paths, SQL, operator instructions) stay in the log.
+    assert detail["error"] == "RuntimeError"
+    assert "archive corrupted" not in json.dumps(detail)
+    assert "Traceback" not in json.dumps(detail)

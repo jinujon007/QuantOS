@@ -9,7 +9,7 @@ import json
 
 import pandas as pd
 
-from algotrader.backend.domain.dsl import StrategyDoc
+from algotrader.backend.domain.dsl import SINGLE_NAME_CAP, StrategyDoc
 from algotrader.backend.domain.dsl_eval import DslContext, evaluate
 
 BUY_RATE = 0.001191  # matches ZerodhaDeliveryCostModel's buy-side rate shape
@@ -122,15 +122,33 @@ def test_warm_up_nan_produces_no_signal() -> None:
 def test_sizing_cost_headroom() -> None:
     frame = closes_frame(AAA=UP, BBB=UP)
     doc = make_doc(
-        position_sizing={"method": "equal_weight", "max_positions": 10},
-        max_deployed_pct=1.0,
+        position_sizing={"method": "equal_weight", "max_positions": 2},
+        max_deployed_pct=0.3,
     )
     target = evaluate(doc, ctx(frame), buy_cost_rate=BUY_RATE)
-    # weight per name = (1.0 / (1+rate)) / 2 — the debit incl. buy costs
-    # then equals exactly 100% of deployable capital (TD-017 lesson).
-    expected = (1.0 / (1.0 + BUY_RATE)) / 2
+    # weight per name = (0.3 / (1+rate)) / 2 — the debit incl. buy costs
+    # then equals exactly the deployable capital (TD-017 lesson).
+    expected = (0.3 / (1.0 + BUY_RATE)) / 2
     assert abs(target.weights["AAA"] - expected) < 1e-12
     assert sum(target.weights.values()) <= 1.0
+
+
+def test_thin_candidate_set_never_breaches_the_single_name_cap() -> None:
+    # max_deployed 1.0 over 10 slots passes the schema (10% per name), but
+    # only one ticker signals. Splitting deployable capital across the
+    # selected names would put ~100% into one stock — the ADR-048 cap is
+    # platform policy, so the surplus stays in cash instead.
+    frame = closes_frame(AAA=UP, BBB=DOWN, CCC=DOWN)
+    target = evaluate(make_doc(), ctx(frame), buy_cost_rate=BUY_RATE)
+    assert set(target.weights) == {"AAA"}
+    assert target.weights["AAA"] <= SINGLE_NAME_CAP + 1e-9
+
+
+def test_kept_holdings_also_respect_the_cap() -> None:
+    frame = closes_frame(AAA=UP, CCC=FLAT)
+    target = evaluate(make_doc(), ctx(frame, holdings={"CCC": 5}), buy_cost_rate=BUY_RATE)
+    assert set(target.weights) == {"AAA", "CCC"}
+    assert max(target.weights.values()) <= SINGLE_NAME_CAP + 1e-9
 
 
 def test_deterministic_output() -> None:
