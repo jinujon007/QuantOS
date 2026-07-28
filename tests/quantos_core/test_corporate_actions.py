@@ -95,6 +95,26 @@ def test_unparseable_ex_date_fails_closed() -> None:
 # ── purpose -> factor ────────────────────────────────────────────────────
 
 
+def test_bonus_of_a_different_instrument_is_not_an_equity_bonus() -> None:
+    # Verbatim from the live archive (TVSMOTOR, ex 2025-08-25): a scheme of
+    # arrangement issuing 4 NCRPS (redeemable *preference* shares) per equity
+    # share held. The equity share count does not change, so the "4:1" is not
+    # an equity bonus ratio — applying it would divide every prior close by
+    # five. It is also not computable (the adjustment depends on the NCRPS's
+    # value, not the ratio), so it yields no factor and stays a risky record.
+    purpose = "SCH AGMT-BONUS NCRPS 4:1"
+    assert factor_from_purpose(purpose) is None
+    assert has_price_effect_risk(CorporateActionRecord(symbol="TVSMOTOR", ex_date=D1, purpose=purpose))
+
+
+def test_ordinary_equity_bonus_still_computes_and_drift_still_halts() -> None:
+    # The instrument carve-out must not weaken the fail-closed rule for a
+    # genuine equity bonus whose ratio NSE reworded.
+    assert factor_from_purpose("BONUS 1:1") == pytest.approx(0.5)
+    with pytest.raises(DataFetchError, match="unparseable"):
+        factor_from_purpose("BONUS ISSUE OF SHARES")
+
+
 def test_bonus_factors() -> None:
     assert factor_from_purpose("BONUS 1:1") == pytest.approx(0.5)
     assert factor_from_purpose("BONUS 1:5") == pytest.approx(5 / 6)

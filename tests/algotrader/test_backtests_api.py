@@ -19,7 +19,8 @@ from algotrader.backend.app import routes_backtests
 from algotrader.backend.app.config import AppSettings
 from algotrader.backend.app.main import create_app
 from algotrader.backend.app.routes_backtests import MAX_PENDING_PER_TENANT
-from algotrader.backend.workers.runner import execute_one
+from algotrader.backend.domain.dsl import StrategyDoc
+from algotrader.backend.workers.runner import execute_one, universe_tickers
 
 DATABASE_URL = os.environ.get("ALGOTRADER_TEST_DATABASE_URL")
 
@@ -287,3 +288,29 @@ def test_fresh_running_jobs_are_left_alone(client: TestClient) -> None:
         row = backtests.load_claimed(conn, claimed[0])
     assert requeued == 0  # a job that started seconds ago is still working
     assert row is not None and row.status == "running"
+
+
+def test_universe_tickers_are_normalized_to_bhavcopy_symbols() -> None:
+    # The PIT store keeps yfinance-form tickers; bhavcopy publishes bare
+    # symbols. Without normalization every symbol misses and the quality
+    # gate rejects the frame ("no close for sessions ...") — which is how
+    # this shipped: the production path had never run end to end.
+    class Store:
+        def get_universe(self, as_of):  # type: ignore[no-untyped-def]
+            # DUMMY* are NSE placeholders created during a restructuring
+            # (DUMMYVEDL1..4, Vedanta demerger). They never trade, so one
+            # left in the list fails the whole frame's quality gate.
+            return ["RELIANCE.NS", "360ONE.NS", "TCS", "DUMMYVEDL1.NS"]
+
+    doc = StrategyDoc.model_validate(DOC)
+    assert universe_tickers(Store(), doc, date(2026, 7, 24)) == ["RELIANCE", "360ONE", "TCS"]
+
+
+def test_universe_tickers_fail_closed_off_nifty500() -> None:
+    class Store:
+        def get_universe(self, as_of):  # type: ignore[no-untyped-def]
+            return ["RELIANCE.NS"]
+
+    doc = StrategyDoc.model_validate({**DOC, "universe": {"source": "pit_index", "index": "NIFTY50"}})
+    with pytest.raises(ValueError, match="NIFTY500"):
+        universe_tickers(Store(), doc, date(2026, 7, 24))

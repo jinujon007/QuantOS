@@ -52,6 +52,13 @@ _COMPUTABLE_FAMILY = re.compile(r"\bBONUS\b|FVSPLT|FVCONS|\bSPLIT\b|\bSPLT\b|\bC
 _NO_PRICE_EFFECT = re.compile(
     r"\bDIV\b|\bDIVIDEND\b|\bINT\b|\bINTEREST\b|\bAGM\b|\bEGM\b|GENERAL MEETING|\bREDEMPTION\b"
 )
+#: Preference-share instruments. A "bonus" of these does not change the
+#: equity share count, so its ratio is not an equity adjustment factor.
+#: Deliberately narrow: bonus DEBENTURES stay in the fail-closed set that
+#: test_unparseable_computable_family_fails_closed pins (ADV-1). The same
+#: reasoning arguably applies to them — an operator decision, not one to
+#: make by widening a regex.
+_PREFERENCE_INSTRUMENT = re.compile(r"\bNCRPS\b|\bCCPS\b|\bOCRPS\b|\bCRPS\b|PREF(?:ERENCE)?\s+SH")
 #: Action families with a real price effect and no exactly-computable
 #: factor — always named in diagnostics, even when they ride in a
 #: compound purpose next to a computable part (ADV-4).
@@ -197,6 +204,15 @@ def factor_from_purpose(purpose: str) -> float | None:
         factor *= new_fv / old_fv
         matched = True
     if not matched and _COMPUTABLE_FAMILY.search(text):
+        if _PREFERENCE_INSTRUMENT.search(text):
+            # A bonus of preference shares (TVSMOTOR "SCH
+            # AGMT-BONUS NCRPS 4:1", ex 2025-08-25) leaves the equity share
+            # count untouched, so its ratio is NOT an equity bonus ratio —
+            # applying it would divide every prior close by five. The real
+            # adjustment depends on the instrument's value, not the ratio,
+            # so there is no computable factor: no factor, and
+            # has_price_effect_risk still names the record.
+            return None
         raise DataFetchError(
             f"Purpose {purpose!r} names a bonus/split/consolidation but its ratio is unparseable — "
             f"NSE wording drift? Halting rather than serving unadjusted prices (ADR-045)."

@@ -25,14 +25,24 @@ class _UniverseStore(Protocol):
 
 
 def universe_tickers(universe_store: _UniverseStore, doc: StrategyDoc, as_of: date) -> list[str]:
-    """The doc's universe as of a date. NIFTY50/100 need index membership
-    data that does not exist yet — fail closed, never guess."""
+    """The doc's universe as of a date, in bhavcopy symbol form.
+
+    The PIT store keeps tickers in the yfinance form the snapshots were
+    built with ("RELIANCE.NS"); bhavcopy publishes bare NSE symbols. Left
+    unnormalized, every symbol misses and the quality gate rejects the
+    whole frame. NIFTY50/100 need index membership data that does not
+    exist yet — fail closed, never guess.
+    """
     if doc.universe.index != "NIFTY500":
         raise ValueError(
             f"universe {doc.universe.index} needs index membership data "
             "not yet archived; NIFTY500 is the supported universe"
         )
-    return list(universe_store.get_universe(as_of))
+    symbols = [str(t).removesuffix(".NS") for t in universe_store.get_universe(as_of)]
+    # NSE's DUMMY* scrips are placeholders it creates during a restructuring
+    # (DUMMYVEDL1..4 for the Vedanta demerger); they carry no trading
+    # sessions, so leaving them in fails the whole frame's quality gate.
+    return [s for s in symbols if not s.startswith("DUMMY")]
 
 
 def production_price_loader(universe_store: _UniverseStore, provider: Any) -> PriceLoader:
