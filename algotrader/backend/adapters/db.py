@@ -22,6 +22,16 @@ class Profile(BaseModel):
     created_at: datetime
 
 
+class StrategyRow(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    name: str
+    doc: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
 def connect(database_url: str) -> psycopg.Connection[Any]:
     return psycopg.connect(database_url)
 
@@ -80,6 +90,57 @@ def update_display_name(conn: psycopg.Connection[Any], tenant_id: str, name: str
             (name, tenant_id),
         ).fetchone()
     return _row_to_profile(row) if row else None
+
+
+_STRATEGY_COLS = "id, name, doc, created_at, updated_at"
+
+
+def _row_to_strategy(row: tuple[Any, ...]) -> StrategyRow:
+    return StrategyRow(id=str(row[0]), name=row[1], doc=row[2], created_at=row[3], updated_at=row[4])
+
+
+def list_strategies(conn: psycopg.Connection[Any], tenant_id: str) -> list[StrategyRow]:
+    rows = conn.execute(
+        f"SELECT {_STRATEGY_COLS} FROM strategies WHERE user_id = %s ORDER BY updated_at DESC",
+        (tenant_id,),
+    ).fetchall()
+    return [_row_to_strategy(r) for r in rows]
+
+
+def get_strategy(conn: psycopg.Connection[Any], tenant_id: str, strategy_id: str) -> StrategyRow | None:
+    row = conn.execute(
+        f"SELECT {_STRATEGY_COLS} FROM strategies WHERE user_id = %s AND id = %s",
+        (tenant_id, strategy_id),
+    ).fetchone()
+    return _row_to_strategy(row) if row else None
+
+
+def insert_strategy(conn: psycopg.Connection[Any], tenant_id: str, name: str, doc: dict[str, Any]) -> StrategyRow:
+    with conn.transaction():
+        row = conn.execute(
+            f"INSERT INTO strategies (user_id, name, doc) VALUES (%s, %s, %s) RETURNING {_STRATEGY_COLS}",
+            (tenant_id, name, json.dumps(doc)),
+        ).fetchone()
+    assert row is not None
+    return _row_to_strategy(row)
+
+
+def update_strategy(
+    conn: psycopg.Connection[Any], tenant_id: str, strategy_id: str, name: str, doc: dict[str, Any]
+) -> StrategyRow | None:
+    with conn.transaction():
+        row = conn.execute(
+            "UPDATE strategies SET name = %s, doc = %s, updated_at = now() "
+            f"WHERE user_id = %s AND id = %s RETURNING {_STRATEGY_COLS}",
+            (name, json.dumps(doc), tenant_id, strategy_id),
+        ).fetchone()
+    return _row_to_strategy(row) if row else None
+
+
+def delete_strategy(conn: psycopg.Connection[Any], tenant_id: str, strategy_id: str) -> bool:
+    with conn.transaction():
+        cursor = conn.execute("DELETE FROM strategies WHERE user_id = %s AND id = %s", (tenant_id, strategy_id))
+    return cursor.rowcount == 1
 
 
 def append_audit(conn: psycopg.Connection[Any], tenant_id: str | None, action: str, detail: dict[str, Any]) -> None:

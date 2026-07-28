@@ -40,7 +40,8 @@ export default function LoginPage() {
     e.preventDefault();
     setError(null);
     setPending(true);
-    const normalized = phone.trim().startsWith("+") ? phone.trim() : `+91${phone.trim()}`;
+    const digits = phone.replace(/[\s-]/g, "");
+    const normalized = digits.startsWith("+") ? digits : `+91${digits}`;
     const { error: err } = await supabase!.auth.signInWithOtp({ phone: normalized });
     setPending(false);
     if (err) {
@@ -65,7 +66,7 @@ export default function LoginPage() {
       setError(err.message);
       return;
     }
-    router.push("/account");
+    router.push("/strategies");
   }
 
   return (

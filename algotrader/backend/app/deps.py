@@ -4,10 +4,13 @@ Tenant identity comes exclusively from the verified JWT (ADR-047) —
 request bodies and query params are never consulted for it.
 """
 
-from typing import Annotated
+from collections.abc import Iterator
+from typing import Annotated, Any
 
+import psycopg
 from fastapi import Depends, HTTPException, Request
 
+from algotrader.backend.adapters import db
 from algotrader.backend.app.auth import AuthError, TokenClaims, verify_token
 from algotrader.backend.app.config import AppSettings
 
@@ -39,3 +42,15 @@ def current_claims(
 
 
 Claims = Annotated[TokenClaims, Depends(current_claims)]
+
+
+def _get_db(request: Request) -> Iterator[psycopg.Connection[Any]]:
+    settings: AppSettings = request.app.state.settings
+    if settings.database_url is None:
+        raise HTTPException(status_code=503, detail="database not configured")
+    # ponytail: one connection per request; psycopg_pool when latency matters.
+    with db.connect(settings.database_url) as conn:
+        yield conn
+
+
+Db = Annotated[psycopg.Connection[Any], Depends(_get_db)]

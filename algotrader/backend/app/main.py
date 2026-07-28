@@ -1,32 +1,19 @@
 """App factory. Run: uvicorn "algotrader.backend.app.main:create_app" --factory"""
 
-from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any, AsyncIterator
+from typing import AsyncIterator
 
-import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
 from algotrader.backend.adapters import db
 from algotrader.backend.app.config import AppSettings, load_settings
-from algotrader.backend.app.deps import Claims
+from algotrader.backend.app.deps import Claims, Db
+from algotrader.backend.app.routes_strategies import router as strategies_router
 
 
 class NamePatch(BaseModel):
     display_name: str = Field(min_length=1, max_length=60)
-
-
-def _get_db(request: Request) -> Iterator[psycopg.Connection[Any]]:
-    settings: AppSettings = request.app.state.settings
-    if settings.database_url is None:
-        raise HTTPException(status_code=503, detail="database not configured")
-    # ponytail: one connection per request; psycopg_pool when latency matters.
-    with db.connect(settings.database_url) as conn:
-        yield conn
-
-
-Db = Annotated[psycopg.Connection[Any], Depends(_get_db)]
 
 
 def create_app(settings: AppSettings | None = None) -> FastAPI:
@@ -70,4 +57,5 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             "display_name": profile.display_name,
         }
 
+    app.include_router(strategies_router)
     return app

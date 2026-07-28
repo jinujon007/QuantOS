@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { authedFetch as apiFetch } from "@/lib/api";
 import { getSupabase } from "@/lib/supabase";
 
 type Profile = {
@@ -26,19 +27,11 @@ export default function AccountPage() {
 
   const authedFetch = useCallback(
     async (path: string, init?: RequestInit): Promise<Response | null> => {
-      if (!supabase) return null;
-      const { data } = await supabase.auth.getSession();
-      const token = data.session?.access_token;
-      if (!token) {
-        router.replace("/login");
-        return null;
-      }
-      return fetch(path, {
-        ...init,
-        headers: { ...init?.headers, Authorization: `Bearer ${token}` },
-      });
+      const response = await apiFetch(path, init);
+      if (response === null) router.replace("/login");
+      return response;
     },
-    [supabase, router],
+    [router],
   );
 
   useEffect(() => {
