@@ -92,6 +92,19 @@ export const INDICATOR_INFO: Record<
   },
 };
 
+export const REASON_LABEL: Record<string, string> = {
+  stop_loss: "stop loss",
+  target: "target hit",
+  rebalance_exit: "sell rule",
+  rebalance_entry: "buy rule",
+  bear_market_exit: "exit all",
+};
+
+// Indian digit grouping (1,00,000) — rupee amounts are always whole.
+export function inr(value: number): string {
+  return value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+}
+
 export const OP_INFO: { value: Op; label: string }[] = [
   { value: "crossover", label: "crosses above" },
   { value: "crossunder", label: "crosses below" },

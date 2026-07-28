@@ -4,6 +4,7 @@ Tenant identity comes exclusively from the verified JWT (ADR-047) —
 request bodies and query params are never consulted for it.
 """
 
+import uuid
 from collections.abc import Iterator
 from functools import lru_cache
 from typing import Annotated, Any
@@ -15,6 +16,18 @@ from fastapi import Depends, HTTPException, Request
 from algotrader.backend.adapters import db
 from algotrader.backend.app.auth import AuthError, TokenClaims, verify_token
 from algotrader.backend.app.config import AppSettings
+
+MIN_CAPITAL = 10_000.0
+MAX_CAPITAL = 10_000_000.0
+
+
+def uuid_or_404(value: str) -> str:
+    """Normalize a path id, or 404. A malformed id is indistinguishable
+    from someone else's id by design — no existence oracle (ADR-047)."""
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="not found") from None
 
 
 def app_settings(request: Request) -> AppSettings:

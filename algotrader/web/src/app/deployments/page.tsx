@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { authedFetch } from "@/lib/api";
+import { useAuthedLoad } from "@/lib/api";
+import { inr } from "@/lib/dsl";
 
 type Deployment = {
   id: string;
@@ -18,38 +17,13 @@ type Deployment = {
   created_at: string;
 };
 
-function inr(value: number): string {
-  return value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
-}
+const ERRORS = { failed: "Could not load your paper trading. Please refresh to try again." };
 
 export default function DeploymentsPage() {
-  const router = useRouter();
-  const [deployments, setDeployments] = useState<Deployment[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const response = await authedFetch("/backend/api/deployments");
-        if (cancelled) return;
-        if (!response) {
-          router.replace("/login");
-          return;
-        }
-        if (!response.ok) {
-          setError("Could not load your paper trading. Please refresh to try again.");
-          return;
-        }
-        setDeployments(await response.json());
-      } catch {
-        if (!cancelled) setError("Could not reach AlgoTrader. Check your connection and refresh.");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [router]);
+  const { data: deployments, error } = useAuthedLoad<Deployment[]>(
+    "/backend/api/deployments",
+    ERRORS,
+  );
 
   return (
     <main className="mx-auto w-full max-w-4xl px-6 py-10">

@@ -61,6 +61,26 @@ def test_rows_without_ex_date_are_skipped() -> None:
     assert parse_bc_csv(bc_bytes("EQ,ACME,Acme Ltd,2026-07-15,,, ,,,BONUS 1:1")) == []
 
 
+def test_unquoted_comma_in_purpose_is_tolerated() -> None:
+    # Verbatim from the live archive (PR210824.zip, session 2024-08-21):
+    # NSE wrote the dividend amount with a comma decimal separator and did
+    # not quote the field, so the row carries 11 fields, not 10. A strict
+    # parse rejected the entire file, which failed every backtest whose
+    # window crossed that session. PURPOSE is the last column and the only
+    # free text, so the overflow belongs to it.
+    row = "BE,SURYAROSNI,Surya Roshni Ltd,23/08/2024, , ,23/08/2024, , ,DIV - RS 2,50 PER SH     "
+    records = parse_bc_csv(bc_bytes(row))
+    assert records == [
+        CorporateActionRecord(symbol="SURYAROSNI", ex_date=date(2024, 8, 23), purpose="DIV - RS 2,50 PER SH")
+    ]
+
+
+def test_row_with_too_few_fields_still_fails_closed() -> None:
+    # Tolerating overflow must not turn into tolerating a truncated row.
+    with pytest.raises(DataFetchError):
+        parse_bc_csv(bc_bytes("EQ,ACME,Acme Ltd,2026-07-15"))
+
+
 def test_missing_required_column_fails_closed() -> None:
     broken = bc_bytes().replace(b"EX_DT", b"RENAMED")
     with pytest.raises(DataFetchError, match="missing required columns"):

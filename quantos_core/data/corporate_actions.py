@@ -21,6 +21,7 @@ series are price-return, not total-return — an accepted, documented
 divergence from the quarantined yfinance path (ADR-045).
 """
 
+import csv
 import io
 import re
 from dataclasses import dataclass
@@ -97,6 +98,40 @@ def _parse_ex_date(raw: str) -> date | None:
     )
 
 
+def _read_bc_rows(bc_bytes: bytes) -> pd.DataFrame:
+    """Split a Bc member into a frame, tolerating unquoted commas.
+
+    PURPOSE is the last column and the only free text NSE writes unquoted,
+    so it occasionally carries a stray comma of its own ("DIV - RS 2,50 PER
+    SH", live archive session 2024-08-21) and the row splits into one field
+    too many. The surplus is folded back into PURPOSE; a row with too FEW
+    fields is still a fail-closed format error.
+
+    Read with the csv module rather than pandas: pandas 3's C engine
+    rejects the whole file (discarding every corporate action in it, which
+    failed any backtest whose window crossed that session), and its python
+    engine silently shifts a mis-width row left, so EX_DT lands in the
+    wrong column and the record parses as plausible garbage.
+    """
+    reader = csv.reader(io.StringIO(bc_bytes.decode("utf-8", "replace")))
+    try:
+        header = [c.strip() for c in next(reader)]
+    except StopIteration:
+        raise DataFetchError("Bc corporate-actions file is empty") from None
+    width = len(header)
+    rows: list[list[str]] = []
+    for line_no, fields in enumerate(reader, start=2):
+        if not any(f.strip() for f in fields):
+            continue
+        if len(fields) < width:
+            raise DataFetchError(
+                f"Bc row {line_no} has {len(fields)} fields, expected {width} — "
+                "NSE format change? Revisit ADR-045."
+            )
+        rows.append([*fields[: width - 1], ",".join(fields[width - 1 :])])
+    return pd.DataFrame(rows, columns=header, dtype=str)
+
+
 def parse_bc_csv(bc_bytes: bytes) -> list[CorporateActionRecord]:
     """Parse a Bc member into deduplicated corporate-action records.
 
@@ -107,8 +142,8 @@ def parse_bc_csv(bc_bytes: bytes) -> list[CorporateActionRecord]:
     fail-closed format error.
     """
     try:
-        frame = pd.read_csv(io.BytesIO(bc_bytes), dtype=str)
-    except (ValueError, pd.errors.ParserError) as exc:
+        frame = _read_bc_rows(bc_bytes)
+    except (ValueError, csv.Error) as exc:
         raise DataFetchError(f"Unreadable Bc corporate-actions CSV: {exc}") from exc
     frame.columns = [str(c).strip() for c in frame.columns]
     missing = [c for c in _REQUIRED_COLUMNS if c not in frame.columns]

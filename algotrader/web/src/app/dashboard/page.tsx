@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { authedFetch } from "@/lib/api";
+import { useAuthedLoad } from "@/lib/api";
+import { inr } from "@/lib/dsl";
 
 type Dashboard = {
   totals: { active_value: number; active_capital: number; pnl: number; active_count: number };
@@ -27,9 +26,7 @@ type Dashboard = {
   }[];
 };
 
-function inr(value: number): string {
-  return value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
-}
+const ERRORS = { failed: "Could not load your dashboard. Please refresh to try again." };
 
 function eventLine(event: Dashboard["events"][number]): string {
   const d = event.detail;
@@ -48,33 +45,7 @@ function eventLine(event: Dashboard["events"][number]): string {
 }
 
 export default function DashboardPage() {
-  const router = useRouter();
-  const [data, setData] = useState<Dashboard | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const response = await authedFetch("/backend/api/dashboard");
-        if (cancelled) return;
-        if (!response) {
-          router.replace("/login");
-          return;
-        }
-        if (!response.ok) {
-          setError("Could not load your dashboard. Please refresh to try again.");
-          return;
-        }
-        setData(await response.json());
-      } catch {
-        if (!cancelled) setError("Could not reach AlgoTrader. Check your connection and refresh.");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [router]);
+  const { data, error } = useAuthedLoad<Dashboard>("/backend/api/dashboard", ERRORS);
 
   if (error) {
     return (

@@ -10,7 +10,7 @@ import json
 import pandas as pd
 import pytest
 
-from algotrader.backend.domain.backtest import run_backtest
+from algotrader.backend.domain.backtest import Trade, _metrics, run_backtest
 from algotrader.backend.domain.dsl import StrategyDoc
 from quantos_core.portfolio.costs import ZerodhaDeliveryCostModel
 
@@ -110,6 +110,47 @@ def test_equity_curve_shape_and_metrics() -> None:
     }
     # Never traded above initial on day one; final value reflects the book.
     assert result.metrics["final_value"] == pytest.approx(result.equity_curve[-1][1])
+
+
+def test_metrics_are_hand_computed() -> None:
+    # These are the headline numbers on the results page, so pin the actual
+    # arithmetic rather than the key set: a sign flip in drawdown, ddof=0 in
+    # Sharpe, or a wrong CAGR exponent would otherwise ship silently.
+    equity = [("2026-01-01", 100.0), ("2026-01-02", 110.0), ("2026-01-05", 99.0)]
+    metrics = _metrics(equity, [], COSTS)
+
+    assert metrics["total_return_pct"] == pytest.approx(-1.0)  # 99/100 - 1
+    assert metrics["final_value"] == pytest.approx(99.0)
+    # Daily returns: +10%, -10%. Peak 110 -> trough 99 is -10%.
+    assert metrics["max_drawdown_pct"] == pytest.approx(-10.0)
+    daily = pd.Series([0.10, -0.10])
+    expected_sharpe = float(daily.mean() / daily.std(ddof=1) * (252.0**0.5))
+    assert metrics["sharpe"] == pytest.approx(round(expected_sharpe, 4))
+    # 3 sessions of a 252-day year: (99/100)^(252/3) - 1.
+    assert metrics["cagr_pct"] == pytest.approx(round(100.0 * ((0.99 ** (252.0 / 3.0)) - 1.0), 4))
+    assert metrics["win_rate_pct"] == pytest.approx(0.0)  # no round trips
+    assert metrics["num_trades"] == pytest.approx(0.0)
+
+
+def test_win_rate_counts_costs_not_just_price() -> None:
+    # A sell above the buy price still loses money once both sides' costs
+    # are paid — the win test must be net, not gross.
+    equity = [("2026-01-01", 100.0), ("2026-01-02", 100.0)]
+    barely_up = [
+        Trade(date="2026-01-01", side="BUY", ticker="AAA", shares=1.0, price=100.0, reason="rebalance_entry"),
+        Trade(date="2026-01-02", side="SELL", ticker="AAA", shares=1.0, price=100.05, reason="rebalance_exit"),
+    ]
+    assert _metrics(equity, barely_up, COSTS)["win_rate_pct"] == pytest.approx(0.0)
+
+    clearly_up = [
+        barely_up[0],
+        Trade(date="2026-01-02", side="SELL", ticker="AAA", shares=1.0, price=120.0, reason="target"),
+    ]
+    assert _metrics(equity, clearly_up, COSTS)["win_rate_pct"] == pytest.approx(100.0)
+
+    # A SELL with no matching BUY is not a round trip and must not count.
+    orphan = [clearly_up[1]]
+    assert _metrics(equity, orphan, COSTS)["win_rate_pct"] == pytest.approx(0.0)
 
 
 def test_no_signal_never_trades_and_flat_equity() -> None:

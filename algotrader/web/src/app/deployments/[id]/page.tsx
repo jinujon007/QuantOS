@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -22,7 +22,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { authedFetch } from "@/lib/api";
+import { authedFetch, useAuthedLoad } from "@/lib/api";
+import { inr, REASON_LABEL } from "@/lib/dsl";
 
 type Detail = {
   id: string;
@@ -42,17 +43,10 @@ const chartConfig = {
   value: { label: "Portfolio value", color: "var(--chart-1)" },
 } satisfies ChartConfig;
 
-const REASON_LABEL: Record<string, string> = {
-  stop_loss: "stop loss",
-  target: "target hit",
-  rebalance_exit: "sell rule",
-  rebalance_entry: "buy rule",
-  bear_market_exit: "exit all",
+const ERRORS = {
+  404: "This deployment does not exist (or is not yours).",
+  failed: "Could not load this deployment. Please refresh to try again.",
 };
-
-function inr(value: number): string {
-  return value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
-}
 
 function eventLine(event: Detail["events"][number]): string {
   const d = event.detail;
@@ -73,40 +67,13 @@ function eventLine(event: Detail["events"][number]): string {
 export default function DeploymentDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
-  const [detail, setDetail] = useState<Detail | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data: detail,
+    error,
+    reload,
+  } = useAuthedLoad<Detail>(`/backend/api/deployments/${id}`, ERRORS);
   const [confirmStop, setConfirmStop] = useState(false);
   const [stopping, setStopping] = useState(false);
-
-  const [refreshKey, setRefreshKey] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const response = await authedFetch(`/backend/api/deployments/${id}`);
-        if (cancelled) return;
-        if (!response) {
-          router.replace("/login");
-          return;
-        }
-        if (response.status === 404) {
-          setError("This deployment does not exist (or is not yours).");
-          return;
-        }
-        if (!response.ok) {
-          setError("Could not load this deployment. Please refresh to try again.");
-          return;
-        }
-        setDetail(await response.json());
-      } catch {
-        if (!cancelled) setError("Could not reach AlgoTrader. Check your connection and refresh.");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [id, router, refreshKey]);
 
   async function stop() {
     setStopping(true);
@@ -124,7 +91,7 @@ export default function DeploymentDetailPage({ params }: { params: Promise<{ id:
       }
       toast.success("Strategy stopped. No further orders will be placed.");
       setConfirmStop(false);
-      setRefreshKey((k) => k + 1);
+      reload();
     } catch {
       toast.error("Could not reach AlgoTrader. Check your connection and try again.");
     } finally {

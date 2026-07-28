@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -9,10 +9,19 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { authedFetch } from "@/lib/api";
+import { authedFetch, useAuthedLoad } from "@/lib/api";
 import type { StrategyRecord } from "@/lib/dsl";
 
 const ARCHIVE_FLOOR = "2024-07-01";
+
+const RUN_ERRORS = { failed: "Could not load the strategy. Please refresh to try again." };
+const STRATEGY_ERRORS = {
+  ...RUN_ERRORS,
+  404: "This strategy does not exist (or is not yours).",
+};
+const COVERAGE_ERRORS = { failed: "Could not check which dates have price data." };
+
+type Coverage = { start: string; end: string };
 
 type RunSummary = {
   id: string;
@@ -23,54 +32,30 @@ type RunSummary = {
   metrics: { total_return_pct?: number } | null;
 };
 
-function yesterdayISO(): string {
-  const d = new Date();
-  d.setDate(d.getDate() - 1);
-  return d.toISOString().slice(0, 10);
-}
 
 export default function BacktestRequestPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
-  const [strategy, setStrategy] = useState<StrategyRecord | null>(null);
-  const [runs, setRuns] = useState<RunSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Two hooks, two effects on the same commit — the requests still overlap.
+  const { data: strategy, error: strategyError } = useAuthedLoad<StrategyRecord>(
+    `/backend/api/strategies/${id}`,
+    STRATEGY_ERRORS,
+  );
+  const { data: runs, error: runsError } = useAuthedLoad<RunSummary[]>(
+    `/backend/api/backtests?strategy_id=${id}`,
+    RUN_ERRORS,
+  );
+  // The archive lags the calendar (weekends, holidays, fetch cadence), so
+  // the pickers bound to what actually has data — defaulting "to" to
+  // yesterday queued backtests that could only fail.
+  const { data: coverage } = useAuthedLoad<Coverage>("/backend/api/backtests/coverage", COVERAGE_ERRORS);
+  const error = strategyError ?? runsError;
   const [startDate, setStartDate] = useState(ARCHIVE_FLOOR);
-  const [endDate, setEndDate] = useState(yesterdayISO());
+  const [endDate, setEndDate] = useState<string | null>(null);
   const [capital, setCapital] = useState(100000);
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const [sRes, rRes] = await Promise.all([
-          authedFetch(`/backend/api/strategies/${id}`),
-          authedFetch(`/backend/api/backtests?strategy_id=${id}`),
-        ]);
-        if (cancelled) return;
-        if (!sRes || !rRes) {
-          router.replace("/login");
-          return;
-        }
-        if (sRes.status === 404) {
-          setError("This strategy does not exist (or is not yours).");
-          return;
-        }
-        if (!sRes.ok || !rRes.ok) {
-          setError("Could not load the strategy. Please refresh to try again.");
-          return;
-        }
-        setStrategy(await sRes.json());
-        setRuns(await rRes.json());
-      } catch {
-        if (!cancelled) setError("Could not reach AlgoTrader. Check your connection and refresh.");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [id, router]);
+  const lastPricedDay = coverage?.end ?? "";
+  const chosenEnd = endDate ?? lastPricedDay;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -82,7 +67,7 @@ export default function BacktestRequestPage({ params }: { params: Promise<{ id: 
         body: JSON.stringify({
           strategy_id: id,
           start_date: startDate,
-          end_date: endDate,
+          end_date: chosenEnd,
           initial_capital: capital,
         }),
       });
@@ -141,7 +126,7 @@ export default function BacktestRequestPage({ params }: { params: Promise<{ id: 
                 id="start"
                 type="date"
                 min={ARCHIVE_FLOOR}
-                max={yesterdayISO()}
+                max={lastPricedDay || undefined}
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
                 required
@@ -156,11 +141,14 @@ export default function BacktestRequestPage({ params }: { params: Promise<{ id: 
                 id="end"
                 type="date"
                 min={startDate}
-                max={yesterdayISO()}
-                value={endDate}
+                max={lastPricedDay || undefined}
+                value={chosenEnd}
                 onChange={(e) => setEndDate(e.target.value)}
                 required
               />
+              <p className="text-xs text-muted-foreground">
+                {lastPricedDay ? `Priced through ${lastPricedDay}.` : "Checking available dates…"}
+              </p>
             </div>
             <div className="grid gap-2">
               <Label htmlFor="capital">Starting money (₹)</Label>
@@ -179,7 +167,7 @@ export default function BacktestRequestPage({ params }: { params: Promise<{ id: 
               />
             </div>
             <div className="flex items-end">
-              <Button type="submit" disabled={submitting || !strategy}>
+              <Button type="submit" disabled={submitting || !strategy || !lastPricedDay}>
                 {submitting ? "Starting…" : "Run backtest"}
               </Button>
             </div>

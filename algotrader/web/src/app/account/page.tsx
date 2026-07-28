@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { authedFetch as apiFetch } from "@/lib/api";
+import { authedFetch, useAuthedLoad } from "@/lib/api";
 import { getSupabase } from "@/lib/supabase";
 
 type Profile = {
@@ -15,48 +15,27 @@ type Profile = {
   display_name: string | null;
 };
 
+const ERRORS = {
+  503: "The AlgoTrader API is not fully configured yet. Try again later.",
+  failed: "Could not load your profile.",
+};
+
 export default function AccountPage() {
   const router = useRouter();
   const supabase = getSupabase();
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [name, setName] = useState("");
-  const [loading, setLoading] = useState(true);
+  const {
+    data: profile,
+    setData: setProfile,
+    error: loadError,
+  } = useAuthedLoad<Profile>("/backend/api/me", ERRORS);
+  const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const authedFetch = useCallback(
-    async (path: string, init?: RequestInit): Promise<Response | null> => {
-      const response = await apiFetch(path, init);
-      if (response === null) router.replace("/login");
-      return response;
-    },
-    [router],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const response = await authedFetch("/backend/api/me");
-      if (cancelled || !response) return;
-      if (!response.ok) {
-        setError(
-          response.status === 503
-            ? "The AlgoTrader API is not fully configured yet. Try again later."
-            : "Could not load your profile.",
-        );
-        setLoading(false);
-        return;
-      }
-      const data: Profile = await response.json();
-      setProfile(data);
-      setName(data.display_name ?? "");
-      setLoading(false);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [authedFetch]);
+  const loading = !profile && !loadError;
+  const name = draft ?? profile?.display_name ?? "";
+  const error = loadError ?? saveError;
 
   if (!supabase) {
     return (
@@ -74,20 +53,29 @@ export default function AccountPage() {
   async function saveName(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
-    setError(null);
+    setSaveError(null);
     setSaved(false);
-    const response = await authedFetch("/backend/api/me", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ display_name: name.trim() }),
-    });
-    setSaving(false);
-    if (!response || !response.ok) {
-      setError("Could not save your name. Please try again.");
-      return;
+    try {
+      const response = await authedFetch("/backend/api/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ display_name: name.trim() }),
+      });
+      if (!response) {
+        router.replace("/login");
+        return;
+      }
+      if (!response.ok) {
+        setSaveError("Could not save your name. Please try again.");
+        return;
+      }
+      setProfile(await response.json());
+      setSaved(true);
+    } catch {
+      setSaveError("Could not reach AlgoTrader. Check your connection and try again.");
+    } finally {
+      setSaving(false);
     }
-    setProfile(await response.json());
-    setSaved(true);
   }
 
   async function signOut() {
@@ -115,7 +103,7 @@ export default function AccountPage() {
                   id="name"
                   value={name}
                   onChange={(e) => {
-                    setName(e.target.value);
+                    setDraft(e.target.value);
                     setSaved(false);
                   }}
                   placeholder="How should we address you?"

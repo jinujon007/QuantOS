@@ -14,6 +14,7 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import { authedFetch } from "@/lib/api";
+import { inr, REASON_LABEL } from "@/lib/dsl";
 
 type Trade = {
   date: string;
@@ -41,18 +42,6 @@ type Detail = {
 const chartConfig = {
   value: { label: "Portfolio value", color: "var(--chart-1)" },
 } satisfies ChartConfig;
-
-const REASON_LABEL: Record<string, string> = {
-  stop_loss: "stop loss",
-  target: "target hit",
-  rebalance_exit: "sell rule",
-  rebalance_entry: "buy rule",
-  bear_market_exit: "exit all",
-};
-
-function inr(value: number): string {
-  return value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
-}
 
 export default function BacktestResultPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);

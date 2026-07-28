@@ -210,6 +210,16 @@ def append_event(
         )
 
 
+def failed_attempts_today(conn: psycopg.Connection[Any], deployment_id: str) -> int:
+    """Error events recorded for this deployment since midnight (IST)."""
+    row = conn.execute(
+        "SELECT count(*) FROM paper_events WHERE deployment_id = %s AND kind = 'error' "
+        "AND at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata')",
+        (deployment_id,),
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
 def list_events(
     conn: psycopg.Connection[Any], tenant_id: str, deployment_id: str, limit: int = 50
 ) -> list[dict[str, Any]]:

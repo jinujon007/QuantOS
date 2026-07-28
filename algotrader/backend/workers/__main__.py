@@ -12,11 +12,13 @@ from pathlib import Path
 import pandas as pd
 
 from algotrader.backend.adapters import backtests, db
+from algotrader.backend.adapters.archive import latest_archived_session
 from algotrader.backend.app.config import load_settings
 from algotrader.backend.domain.dsl import StrategyDoc
-from algotrader.backend.workers.paper_cycle import latest_archived_session, run_due_cycles
-from algotrader.backend.workers.runner import execute_one, production_price_loader
+from algotrader.backend.workers.paper_cycle import run_due_cycles
+from algotrader.backend.workers.runner import execute_one, production_price_loader, universe_tickers
 from quantos_core.data.bhavcopy_prices import BhavcopyPriceProvider
+from quantos_core.data.provider import Ticker
 from quantos_core.data.universe_store import SqliteUniverseStore
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -39,9 +41,13 @@ def main() -> None:
     loader = production_price_loader(store, provider)
 
     # Cycle frames need indicator warm-up history behind the session:
-    # max period 100 trading days ≈ 150 calendar days + margin.
-    def cycle_frame_loader(doc: StrategyDoc, session: date) -> pd.DataFrame:
-        return loader(doc, session - timedelta(days=220), session)
+    # max period 100 trading days ≈ 150 calendar days + margin. Held tickers
+    # are added to the universe: one that has since left the index still
+    # needs a price, or its exit can never fill (C-6).
+    def cycle_frame_loader(doc: StrategyDoc, session: date, held: frozenset[str]) -> pd.DataFrame:
+        tickers = [Ticker(t) for t in sorted(set(universe_tickers(store, doc, session)) | held)]
+        frame: pd.DataFrame = provider.get_prices(tickers, session - timedelta(days=220), session)
+        return frame
 
     log.info("algotrader worker up - polling backtest queue every %.0fs", POLL_SECONDS)
     while True:

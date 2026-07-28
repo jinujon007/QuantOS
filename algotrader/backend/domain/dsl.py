@@ -72,13 +72,13 @@ class ConstOperand(_Frozen):
 
 Operand = Union[IndicatorOperand, PriceOperand, ConstOperand]
 
-SeriesOp = Literal["crossover", "crossunder"]
+SeriesOp = Literal["crossover", "crossunder"]  # both sides must be series
 CompareOp = Literal[">", "<", ">=", "<="]
 
 
 class Condition(_Frozen):
     left: Operand
-    op: Literal["crossover", "crossunder", ">", "<", ">=", "<="]
+    op: SeriesOp | CompareOp
     right: Operand
 
     @model_validator(mode="after")

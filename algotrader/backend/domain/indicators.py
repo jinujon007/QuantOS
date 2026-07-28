@@ -62,8 +62,7 @@ def macd_signal(closes: pd.Series, fast: int, slow: int, signal: int) -> pd.Seri
     out = pd.Series(np.nan, index=closes.index)
     if len(line) >= signal:
         smoothed = line.ewm(span=signal, adjust=False).mean()
-        counted = pd.Series(np.arange(1, len(smoothed) + 1), index=smoothed.index)
-        out.loc[smoothed.index] = smoothed.where(counted >= signal)
+        out.loc[smoothed.index] = smoothed.where(_warm_mask(smoothed, signal))
     return out
 
 

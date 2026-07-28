@@ -5,19 +5,15 @@ switch and marks the deployment stopped in one transaction. Cross-tenant
 access is a 404 (no existence oracle, ADR-047).
 """
 
-import uuid
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from algotrader.backend.adapters import db, paper
-from algotrader.backend.app.deps import Claims, Db
+from algotrader.backend.app.deps import MAX_CAPITAL, MIN_CAPITAL, Claims, Db, uuid_or_404
 
 router = APIRouter(prefix="/api/deployments")
-
-MIN_CAPITAL = 10_000.0
-MAX_CAPITAL = 10_000_000.0
 
 
 class DeployRequest(BaseModel):
@@ -25,13 +21,6 @@ class DeployRequest(BaseModel):
 
     strategy_id: str
     capital: float = Field(ge=MIN_CAPITAL, le=MAX_CAPITAL)
-
-
-def _uuid_or_404(value: str) -> str:
-    try:
-        return str(uuid.UUID(value))
-    except ValueError:
-        raise HTTPException(status_code=404, detail="not found") from None
 
 
 def _summary(row: paper.DeploymentRow, last_value: float | None) -> dict[str, Any]:
@@ -49,7 +38,7 @@ def _summary(row: paper.DeploymentRow, last_value: float | None) -> dict[str, An
 
 @router.post("", status_code=201)
 def deploy(body: DeployRequest, claims: Claims, conn: Db) -> dict[str, Any]:
-    strategy = db.get_strategy(conn, claims.tenant_id, _uuid_or_404(body.strategy_id))
+    strategy = db.get_strategy(conn, claims.tenant_id, uuid_or_404(body.strategy_id))
     if strategy is None:
         raise HTTPException(status_code=404, detail="strategy not found")
     if strategy.doc.get("universe", {}).get("index") != "NIFTY500":
@@ -74,7 +63,7 @@ def list_deployments(claims: Claims, conn: Db) -> list[dict[str, Any]]:
 
 @router.get("/{deployment_id}")
 def get_deployment(deployment_id: str, claims: Claims, conn: Db) -> dict[str, Any]:
-    row = paper.get_deployment(conn, claims.tenant_id, _uuid_or_404(deployment_id))
+    row = paper.get_deployment(conn, claims.tenant_id, uuid_or_404(deployment_id))
     if row is None:
         raise HTTPException(status_code=404, detail="deployment not found")
     state = paper.load_state(conn, row.id)
@@ -95,7 +84,7 @@ def get_deployment(deployment_id: str, claims: Claims, conn: Db) -> dict[str, An
 
 @router.post("/{deployment_id}/stop")
 def stop(deployment_id: str, claims: Claims, conn: Db) -> dict[str, Any]:
-    resolved = _uuid_or_404(deployment_id)
+    resolved = uuid_or_404(deployment_id)
     row = paper.get_deployment(conn, claims.tenant_id, resolved)
     if row is None:
         raise HTTPException(status_code=404, detail="deployment not found")

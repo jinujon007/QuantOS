@@ -24,18 +24,23 @@ class _UniverseStore(Protocol):
     def get_universe(self, as_of: date) -> Sequence[str]: ...
 
 
+def universe_tickers(universe_store: _UniverseStore, doc: StrategyDoc, as_of: date) -> list[str]:
+    """The doc's universe as of a date. NIFTY50/100 need index membership
+    data that does not exist yet — fail closed, never guess."""
+    if doc.universe.index != "NIFTY500":
+        raise ValueError(
+            f"universe {doc.universe.index} needs index membership data "
+            "not yet archived; NIFTY500 is the supported universe"
+        )
+    return list(universe_store.get_universe(as_of))
+
+
 def production_price_loader(universe_store: _UniverseStore, provider: Any) -> PriceLoader:
     """Universe = PIT store's latest NIFTY500 snapshot (survivorship
-    disclosure shipped with results, F §3.5). NIFTY50/100 need index
-    membership data that does not exist yet — fail closed, never guess."""
+    disclosure shipped with results, F §3.5)."""
 
     def load(doc: StrategyDoc, start: date, end: date) -> pd.DataFrame:
-        if doc.universe.index != "NIFTY500":
-            raise ValueError(
-                f"universe {doc.universe.index} needs index membership data "
-                "not yet archived; NIFTY500 is the supported universe"
-            )
-        tickers = list(universe_store.get_universe(end))
+        tickers = universe_tickers(universe_store, doc, end)
         frame: pd.DataFrame = provider.get_prices(tickers, start, end)
         return frame
 

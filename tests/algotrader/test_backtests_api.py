@@ -7,16 +7,18 @@ no bhavcopy archive needed in tests (fixture-based, Constitution VII).
 import json
 import os
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import jwt as pyjwt
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from algotrader.backend.adapters import db
+from algotrader.backend.adapters import backtests, db
+from algotrader.backend.app import routes_backtests
 from algotrader.backend.app.config import AppSettings
 from algotrader.backend.app.main import create_app
+from algotrader.backend.app.routes_backtests import MAX_PENDING_PER_TENANT
 from algotrader.backend.workers.runner import execute_one
 
 DATABASE_URL = os.environ.get("ALGOTRADER_TEST_DATABASE_URL")
@@ -182,3 +184,106 @@ def test_failed_job_records_error(client: TestClient) -> None:
     assert detail["error"] == "RuntimeError"
     assert "archive corrupted" not in json.dumps(detail)
     assert "Traceback" not in json.dumps(detail)
+
+
+def test_coverage_reports_the_priced_window(client: TestClient) -> None:
+    tenant = str(uuid.uuid4())
+    body = client.get("/api/backtests/coverage", headers=bearer(tenant))
+    assert body.status_code == 200
+    window = body.json()
+    assert window["start"] == "2024-07-01"
+    assert date.fromisoformat(window["end"]) >= date.fromisoformat(window["start"])
+
+
+def test_end_date_beyond_the_archive_is_rejected(client: TestClient, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    # Queuing a job that can only die on a missing session reads to the user
+    # as "our engine broke" — reject it at the door instead. The archive is
+    # stubbed so the window is fixed regardless of how current the real one is.
+    (tmp_path / "BhavCopy_NSE_CM_0_0_0_20250301_F_0000.csv.zip").touch()
+    monkeypatch.setattr(routes_backtests, "_ARCHIVE_DIR", tmp_path)
+
+    tenant = str(uuid.uuid4())
+    sid = _create_strategy(client, tenant)
+    assert client.get("/api/backtests/coverage", headers=bearer(tenant)).json()["end"] == "2025-03-01"
+
+    response = client.post(
+        "/api/backtests",
+        headers=bearer(tenant),
+        json={
+            "strategy_id": sid,
+            "start_date": "2025-01-01",
+            "end_date": "2025-06-01",
+            "initial_capital": 100000,
+        },
+    )
+    assert response.status_code == 422
+    assert "2025-03-01" in response.json()["detail"]
+
+    # The last archived session itself is accepted.
+    ok = client.post(
+        "/api/backtests",
+        headers=bearer(tenant),
+        json={
+            "strategy_id": sid,
+            "start_date": "2025-01-01",
+            "end_date": "2025-03-01",
+            "initial_capital": 100000,
+        },
+    )
+    assert ok.status_code == 201
+
+
+def test_pending_backtests_are_capped_per_tenant(client: TestClient) -> None:
+    # One shared worker drains this queue before every tenant's paper
+    # cycles, so an unbounded backlog is a cross-tenant availability bug.
+    tenant = str(uuid.uuid4())
+    sid = _create_strategy(client, tenant)
+    for _ in range(MAX_PENDING_PER_TENANT):
+        assert (
+            client.post("/api/backtests", headers=bearer(tenant), json={"strategy_id": sid, **REQUEST}).status_code
+            == 201
+        )
+    blocked = client.post("/api/backtests", headers=bearer(tenant), json={"strategy_id": sid, **REQUEST})
+    assert blocked.status_code == 429
+
+    # A different tenant is unaffected by this one's backlog.
+    other = str(uuid.uuid4())
+    other_sid = _create_strategy(client, other)
+    assert (
+        client.post("/api/backtests", headers=bearer(other), json={"strategy_id": other_sid, **REQUEST}).status_code
+        == 201
+    )
+
+
+def test_stale_running_jobs_are_requeued(client: TestClient) -> None:
+    # claim_next commits 'running' before execution; a worker killed
+    # mid-job would otherwise leave the user watching a spinner forever.
+    tenant = str(uuid.uuid4())
+    sid = _create_strategy(client, tenant)
+    bid = client.post("/api/backtests", headers=bearer(tenant), json={"strategy_id": sid, **REQUEST}).json()["id"]
+
+    assert DATABASE_URL is not None
+    with db.connect(DATABASE_URL) as conn:
+        claimed = backtests.claim_next(conn)
+        assert claimed is not None
+        with conn.transaction():  # pretend the worker died an hour ago
+            conn.execute("UPDATE backtests SET started_at = now() - interval '2 hours' WHERE status = 'running'")
+        assert backtests.requeue_stale(conn) >= 1
+        row = backtests.get_backtest(conn, tenant, bid)
+    assert row is not None
+    assert row.status in ("queued", "running")  # back in the queue, not stranded
+
+
+def test_fresh_running_jobs_are_left_alone(client: TestClient) -> None:
+    tenant = str(uuid.uuid4())
+    sid = _create_strategy(client, tenant)
+    client.post("/api/backtests", headers=bearer(tenant), json={"strategy_id": sid, **REQUEST})
+
+    assert DATABASE_URL is not None
+    with db.connect(DATABASE_URL) as conn:
+        claimed = backtests.claim_next(conn)
+        assert claimed is not None
+        requeued = backtests.requeue_stale(conn)
+        row = backtests.load_claimed(conn, claimed[0])
+    assert requeued == 0  # a job that started seconds ago is still working
+    assert row is not None and row.status == "running"

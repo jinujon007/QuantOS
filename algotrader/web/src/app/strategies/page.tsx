@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -15,39 +15,20 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { authedFetch } from "@/lib/api";
+import { authedFetch, useAuthedLoad } from "@/lib/api";
 import { groupConditions, type StrategyRecord } from "@/lib/dsl";
+
+const ERRORS = { failed: "Could not load your strategies. Please refresh to try again." };
 
 export default function StrategiesPage() {
   const router = useRouter();
-  const [strategies, setStrategies] = useState<StrategyRecord[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data: strategies,
+    setData: setStrategies,
+    error,
+  } = useAuthedLoad<StrategyRecord[]>("/backend/api/strategies", ERRORS);
   const [pendingDelete, setPendingDelete] = useState<StrategyRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const response = await authedFetch("/backend/api/strategies");
-        if (cancelled) return;
-        if (!response) {
-          router.replace("/login");
-          return;
-        }
-        if (!response.ok) {
-          setError("Could not load your strategies. Please refresh to try again.");
-          return;
-        }
-        setStrategies(await response.json());
-      } catch {
-        if (!cancelled) setError("Could not reach AlgoTrader. Check your connection and refresh.");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [router]);
 
   async function confirmDelete() {
     if (!pendingDelete) return;

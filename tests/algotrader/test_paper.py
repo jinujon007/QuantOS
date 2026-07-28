@@ -16,9 +16,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from algotrader.backend.adapters import db, paper
+from algotrader.backend.adapters.archive import latest_archived_session
 from algotrader.backend.app.config import AppSettings
 from algotrader.backend.app.main import create_app
-from algotrader.backend.workers.paper_cycle import latest_archived_session, run_due_cycles
+from algotrader.backend.workers.paper_cycle import run_due_cycles
+from quantos_core.risk.kill_switch import KillSwitchState
 
 DATABASE_URL = os.environ.get("ALGOTRADER_TEST_DATABASE_URL")
 
@@ -73,10 +75,15 @@ def client():  # type: ignore[no-untyped-def]
         yield test_client
 
 
-def rising_frame(doc, session):  # type: ignore[no-untyped-def]
+def rising_frame(doc, session, held=frozenset()):  # type: ignore[no-untyped-def]
     # 6 business days ending at `session`; entry true on the last days.
+    # Held tickers the universe no longer carries still get a price column,
+    # mirroring the production loader (a delisted holding must stay sellable).
     index = pd.bdate_range(end=session, periods=6)
-    return pd.DataFrame({"AAA": [10.0, 10.0, 10.0, 13.0, 13.5, 14.0]}, index=index)
+    columns = {"AAA": [10.0, 10.0, 10.0, 13.0, 13.5, 14.0]}
+    for ticker in sorted(held):
+        columns.setdefault(ticker, [9.0, 9.0, 9.0, 9.0, 9.0, 9.0])
+    return pd.DataFrame(columns, index=index)
 
 
 def _deploy(client: TestClient, tenant: str) -> str:
@@ -151,11 +158,11 @@ def test_one_tenants_failure_never_blocks_the_fanout(client: TestClient) -> None
 
     calls: list[str] = []
 
-    def flaky_loader(doc, session):  # type: ignore[no-untyped-def]
+    def flaky_loader(doc, session, held=frozenset()):  # type: ignore[no-untyped-def]
         calls.append("call")
         if len(calls) == 1:  # first deployment's frame load explodes
             raise RuntimeError("archive hole")
-        return rising_frame(doc, session)
+        return rising_frame(doc, session, held)
 
     assert DATABASE_URL is not None
     with db.connect(DATABASE_URL) as conn:
@@ -184,6 +191,83 @@ def test_latest_archived_session_parses_names(tmp_path) -> None:  # type: ignore
     (tmp_path / "unrelated.txt").touch()
     assert latest_archived_session(tmp_path) == date(2026, 7, 21)
     assert latest_archived_session(tmp_path / "missing") is None
+
+
+def test_platform_kill_switch_halts_every_tenant(client: TestClient) -> None:
+    # The operator's global brake. Nothing else in the suite engages it, so
+    # an inverted check or a renamed scope would ship unnoticed.
+    tenant_a, tenant_b = str(uuid.uuid4()), str(uuid.uuid4())
+    dep_a = _deploy(client, tenant_a)
+    dep_b = _deploy(client, tenant_b)
+
+    assert DATABASE_URL is not None
+    with db.connect(DATABASE_URL) as conn:
+        platform = paper.KillSwitchRepository(conn, "platform")
+        platform.save(KillSwitchState(id="global", engaged=True, reason="operator halt"))
+        try:
+            ran = run_due_cycles(conn, SESSION, rising_frame)
+            state_a = paper.load_state(conn, dep_a)
+            state_b = paper.load_state(conn, dep_b)
+        finally:  # never leave the shared dev database halted
+            platform.save(KillSwitchState(id="global", engaged=False, reason="test cleanup"))
+
+    assert ran == 0
+    assert state_a.last_updated == "" and state_b.last_updated == ""
+
+
+def test_engaged_tenant_switch_halts_an_active_book(client: TestClient) -> None:
+    # Distinct from the stop flow: here the deployment stays 'active' and
+    # only the switch is engaged, which is the operator's per-book brake.
+    tenant = str(uuid.uuid4())
+    dep = _deploy(client, tenant)
+
+    assert DATABASE_URL is not None
+    with db.connect(DATABASE_URL) as conn:
+        switch = paper.KillSwitchRepository(conn, f"deployment:{dep}")
+        switch.save(KillSwitchState(id="global", engaged=True, reason="operator halt"))
+        run_due_cycles(conn, SESSION, rising_frame)
+        state = paper.load_state(conn, dep)
+
+    assert state.last_updated == ""  # book untouched
+    detail = client.get(f"/api/deployments/{dep}", headers=bearer(tenant)).json()
+    assert detail["last_cycled"] == SESSION.isoformat()  # marked, not retried
+    assert any(e["kind"] == "halt" for e in detail["events"])
+
+
+def test_stop_engages_the_kill_switch_row(client: TestClient) -> None:
+    # ADR-048 says stop is atomic: status AND switch. Every other assertion
+    # in this file is satisfied by the status flip alone.
+    tenant = str(uuid.uuid4())
+    dep = _deploy(client, tenant)
+    assert client.post(f"/api/deployments/{dep}/stop", headers=bearer(tenant)).status_code == 200
+
+    assert DATABASE_URL is not None
+    with db.connect(DATABASE_URL) as conn:
+        switch = paper.KillSwitchRepository(conn, f"deployment:{dep}").get("global")
+    assert switch.engaged is True
+    assert switch.reason == "stopped by user"
+
+
+def test_cross_tenant_stop_is_404_and_leaves_the_book_running(client: TestClient) -> None:
+    # The mutating cross-tenant path: a dropped user_id in stop's WHERE
+    # clause would let anyone halt a stranger's live book.
+    tenant_a, tenant_b = str(uuid.uuid4()), str(uuid.uuid4())
+    dep_a = _deploy(client, tenant_a)
+
+    assert client.post(f"/api/deployments/{dep_a}/stop", headers=bearer(tenant_b)).status_code == 404
+
+    assert DATABASE_URL is not None
+    with db.connect(DATABASE_URL) as conn:
+        ran = run_due_cycles(conn, SESSION, rising_frame)
+        state = paper.load_state(conn, dep_a)
+    assert ran >= 1
+    assert state.last_updated == SESSION.isoformat()  # still cycling
+
+
+def test_garbage_deployment_id_is_404_not_500(client: TestClient) -> None:
+    tenant = str(uuid.uuid4())
+    assert client.get("/api/deployments/not-a-uuid", headers=bearer(tenant)).status_code == 404
+    assert client.post("/api/deployments/not-a-uuid/stop", headers=bearer(tenant)).status_code == 404
 
 
 def test_dashboard_aggregates_and_scopes(client: TestClient) -> None:

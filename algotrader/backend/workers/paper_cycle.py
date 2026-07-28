@@ -15,9 +15,7 @@ platform switch halts everyone; the tenant switch halts one book.
 """
 
 import logging
-import re
-from datetime import date, datetime
-from pathlib import Path
+from datetime import date
 from typing import Any, Callable
 
 import pandas as pd
@@ -31,24 +29,13 @@ from quantos_core.risk.kill_switch import KillSwitch
 
 log = logging.getLogger("algotrader.worker")
 
-# Loader returns the close frame ending at the session being cycled.
-CycleFrameLoader = Callable[[StrategyDoc, date], pd.DataFrame]
+# Loader returns the close frame ending at the session being cycled. The
+# third argument is the book's current holdings: a ticker that has left the
+# index still needs a price, or its exit order can never fill and the book
+# values it at its entry price forever.
+CycleFrameLoader = Callable[[StrategyDoc, date, frozenset[str]], pd.DataFrame]
 
-_ARCHIVE_NAME = re.compile(r"BhavCopy_NSE_CM_0_0_0_(\d{8})_F_0000\.csv\.zip$")
-
-
-def latest_archived_session(archive_dir: Path) -> date | None:
-    """Newest session in the raw archive — the fan-out's trigger signal."""
-    latest: date | None = None
-    if not archive_dir.is_dir():
-        return None
-    for name in archive_dir.iterdir():
-        match = _ARCHIVE_NAME.match(name.name)
-        if match:
-            session = datetime.strptime(match.group(1), "%Y%m%d").date()
-            if latest is None or session > latest:
-                latest = session
-    return latest
+MAX_ATTEMPTS_PER_SESSION = 3
 
 
 def run_due_cycles(conn: psycopg.Connection[Any], session: date, frame_loader: CycleFrameLoader) -> int:
@@ -70,8 +57,8 @@ def run_due_cycles(conn: psycopg.Connection[Any], session: date, frame_loader: C
             row = paper.get_deployment(conn, tenant_id, deployment_id)
             assert row is not None  # listed as due a moment ago
             doc = StrategyDoc.model_validate(row.doc)
-            closes = frame_loader(doc, session)
             state = paper.load_state(conn, deployment_id)
+            closes = frame_loader(doc, session, frozenset(state.positions))
             outcome = run_dsl_cycle(state, doc, closes, costs=ZerodhaDeliveryCostModel())
 
             # State, its fills, and the cycled marker commit together: the
@@ -107,9 +94,15 @@ def run_due_cycles(conn: psycopg.Connection[Any], session: date, frame_loader: C
             # Event detail is tenant-readable: class name only, message to the log.
             log.exception("paper cycle failed for deployment %s", deployment_id)
             try:
-                paper.append_event(
-                    conn, deployment_id, tenant_id, "error", {"error_type": type(exc).__name__}
-                )
+                paper.append_event(conn, deployment_id, tenant_id, "error", {"error_type": type(exc).__name__})
+                # A failure leaves the deployment due, so the poll loop retries
+                # it every few seconds. A standing cause (an archive hole, a
+                # short-history index entrant) would otherwise write tens of
+                # thousands of error events a day and flood the activity feed.
+                # After a few tries, park the book until the next session.
+                if paper.failed_attempts_today(conn, deployment_id) >= MAX_ATTEMPTS_PER_SESSION:
+                    log.error("deployment %s parked for %s after repeated failures", deployment_id, session)
+                    paper.mark_cycled(conn, deployment_id, session)
             except Exception:  # noqa: BLE001 — event write itself failed; logged above
                 log.error("could not record error event for %s", deployment_id)
     return ran

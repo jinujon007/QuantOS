@@ -1,11 +1,15 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { StrategyBuilder } from "@/components/builder/strategy-builder";
-import { authedFetch } from "@/lib/api";
+import { useAuthedLoad } from "@/lib/api";
 import type { StrategyRecord } from "@/lib/dsl";
+
+const ERRORS = {
+  404: "This strategy does not exist (or is not yours).",
+  failed: "Could not load the strategy. Please refresh to try again.",
+};
 
 export default function EditStrategyPage({
   params,
@@ -13,37 +17,10 @@ export default function EditStrategyPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const router = useRouter();
-  const [record, setRecord] = useState<StrategyRecord | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const response = await authedFetch(`/backend/api/strategies/${id}`);
-        if (cancelled) return;
-        if (!response) {
-          router.replace("/login");
-          return;
-        }
-        if (response.status === 404) {
-          setError("This strategy does not exist (or is not yours).");
-          return;
-        }
-        if (!response.ok) {
-          setError("Could not load the strategy. Please refresh to try again.");
-          return;
-        }
-        setRecord(await response.json());
-      } catch {
-        if (!cancelled) setError("Could not reach AlgoTrader. Check your connection and refresh.");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [id, router]);
+  const { data: record, error } = useAuthedLoad<StrategyRecord>(
+    `/backend/api/strategies/${id}`,
+    ERRORS,
+  );
 
   if (error) {
     return (
